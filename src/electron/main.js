@@ -1063,10 +1063,10 @@ function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccou
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
-const { createAgySwitcher, runAgySwitcherHelper } = require('./providers/antigravity/agySwitcher');
+const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
 const runAgySwitcher = createAgySwitcher({
-  allowSender(event, surface) {
-    if (surface === 'dock') return edgeDockController?.allowsAgySwitcher(event) === true;
+  allowSender(event, surface, visibleOnly) {
+    if (surface === 'dock') return edgeDockController?.allowsAgySwitcher(event, visibleOnly) === true;
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
       || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -1083,6 +1083,14 @@ const runAgySwitcher = createAgySwitcher({
     const service = antigravityAccountService();
     return service.antigravityAccountsForRenderer()
       .filter(account => service.readAntigravityCredential(account.id)?.refreshToken);
+  },
+  async confirmDockSwitch(event, blockers) {
+    const parent = BrowserWindow.fromWebContents(event.sender);
+    if (!parent || parent.isDestroyed()) return false;
+    const locale = trayMenuLocale();
+    const options = dockSwitchPrompt((key, values) => translate(locale, key, values), blockers);
+    const { response } = await dialog.showMessageBox(parent, options);
+    return response === 1;
   },
   runHelper(request) {
     const helperDirectory = app.isPackaged
@@ -9389,8 +9397,8 @@ app.whenReady().then(() => {
   if (process.platform === 'win32') {
     ipcMain.handle('agy-switcher:run', (event, command, input) => runAgySwitcher(event, command, input));
     ipcMain.handle('edgeDock:agySwitchStatus', event => runAgySwitcher(event, 'status', {}, 'dock'));
-    ipcMain.handle('edgeDock:switchAgyAccount', async (event, id, confirmationId) => {
-      const result = await runAgySwitcher(event, 'switch', { id, confirmationId }, 'dock');
+    ipcMain.handle('edgeDock:switchAgyAccount', async (event, id) => {
+      const result = await runAgySwitcher(event, 'switch', { id }, 'dock');
       if (result.ok || ['metadataAfterSwitch', 'switchFailed'].includes(result.code)) sendAntigravityAccountsPush();
       return result;
     });

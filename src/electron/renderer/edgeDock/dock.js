@@ -80,7 +80,7 @@ const maskSupport = new Map();
 const agySwitcher = surface === 'bubble' && bridge.agySwitchStatus && bridge.switchAgyAccount
   ? window.TokenMonitorEdgeDockAgySwitcher.create({
     document, t, sameAccount: accountIdentityApi.sameAccount, readStatus: () => bridge.agySwitchStatus(),
-    switchAccount: (id, confirmationId) => bridge.switchAgyAccount(id, confirmationId),
+    switchAccount: id => bridge.switchAgyAccount(id),
     requestRender: () => renderBubble(state.payload)
   })
   : null;

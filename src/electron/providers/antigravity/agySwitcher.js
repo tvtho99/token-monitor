@@ -46,15 +46,25 @@ function failure(code) {
   return { ok: false, code };
 }
 
-function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthAccounts, runHelper, dockAccountLabel = account => account.accountEmail, now = Date.now }) {
+function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthAccounts, runHelper, confirmDockSwitch, dockAccountLabel = account => account.accountEmail, now = Date.now }) {
   let busy = false;
   let confirmation;
+
+  function currentLinks() {
+    const linked = new Map();
+    for (const account of oauthAccounts()) {
+      const email = normalizedEmail(account.accountEmail);
+      if (email) linked.set(email, account);
+    }
+    return linked;
+  }
 
   return async function run(event, command, input = {}, surface = 'settings') {
     if (platform !== 'win32') return failure('unavailable');
     const dock = surface === 'dock';
     if (!allowSender(event, surface) || (dock && command !== 'status' && command !== 'switch')) return failure('forbidden');
     if (!COMMANDS.has(command) || !input || typeof input !== 'object' || Array.isArray(input)) return failure('invalid');
+    if (dock && input.confirmationId !== undefined) return failure('invalid');
     if (busy) return failure('busy');
 
     const request = { command };
@@ -87,20 +97,28 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
     busy = true;
     try {
       request.storePath = storePath();
-      const linked = new Map();
-      for (const account of oauthAccounts()) {
-        const email = normalizedEmail(account.accountEmail);
-        if (email) linked.set(email, account);
-      }
+      let linked = currentLinks();
       request.oauthEmails = [...linked.keys()];
       if (command === 'capture' && !request.oauthEmails.length) return failure('oauthRequired');
 
-      const result = await runHelper(request);
+      let result = await runHelper(request);
       if (dock && !allowSender(event, surface)) return failure('forbidden');
+      if (dock && command === 'switch' && result?.ok === false && result.code === 'blocked') {
+        const blockers = blockersFromNative(result.blockers);
+        if (blockers.length) {
+          if (!await confirmDockSwitch(event, blockers.map(({ pid, name }) => ({ pid, name })))) return failure('cancelled');
+          // Native consent outlives a hover, but cannot authorize a replaced window or frame.
+          if (!allowSender(event, surface, false)) return failure('forbidden');
+          linked = currentLinks();
+          result = await runHelper({ ...request, oauthEmails: [...linked.keys()], approvedBlockers: blockers });
+          if (!allowSender(event, surface, false)) return failure('forbidden');
+        }
+      }
       if (result?.ok === true && Array.isArray(result.accounts) && result.accounts.length <= 32) {
         const accounts = result.accounts.map(accountForRenderer);
         const liveEmail = normalizedEmail(result.liveEmail) || null;
         if (!dock) return { ok: true, accounts, liveEmail };
+        if (!allowSender(event, surface)) return { ok: true, accounts: [] };
         const saved = new Map(accounts.filter(account => ID.test(account.id)).map(account => [account.email, account.id]));
         const peers = [...linked.values()];
         return {
@@ -121,7 +139,7 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
       if (result?.ok !== false || !NATIVE_ERRORS.has(result.code)) return failure('unavailable');
       const response = failure(result.code);
       if (result.code === 'switchFailed' && typeof result.rolledBack === 'boolean') response.rolledBack = result.rolledBack;
-      if (command === 'switch' && ['blocked', 'processesChanged'].includes(result.code)) {
+      if (!dock && command === 'switch' && ['blocked', 'processesChanged'].includes(result.code)) {
         const blockers = blockersFromNative(result.blockers);
         if (blockers.length && allowSender(event, surface)) {
           const key = randomUUID();
@@ -173,4 +191,19 @@ function runAgySwitcherHelper(executable, request) {
   });
 }
 
-module.exports = { createAgySwitcher, runAgySwitcherHelper };
+function dockSwitchPrompt(translate, blockers) {
+  const tr = (key, values) => translate('settings.agy.' + key, values);
+  const detail = [tr('blockDescription'), '', ...blockers.map(blocker => tr('process', blocker))].join('\n');
+  return {
+    type: 'warning',
+    title: 'Token Monitor',
+    message: tr('blockTitle'),
+    detail,
+    buttons: [translate('settings.common.cancel'), tr('closeAndSwitch')],
+    defaultId: 0,
+    cancelId: 0,
+    noLink: true
+  };
+}
+
+module.exports = { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt };

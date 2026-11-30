@@ -81,30 +81,20 @@ test('a linked account without a saved native session has a label and no switch 
   assert.equal(view.action('switch'), undefined);
 });
 
-test('blocker confirmation defaults to Cancel and resubmits the issued confirmation only on approval', async (context) => {
-  context.mock.method(Date, 'now', () => 1000);
-  const view = fixture({
-    switchReply: (_id, confirmationId) => confirmationId
-      ? { ok: true, accounts: [{ ...alpha, active: false }, { ...beta, active: true }] }
-      : { ok: false, code: 'blocked', blockers: [{ name: 'agy.exe', pid: 12 }], confirmationId: 'permit' }
-  });
+test('native popup cancellation leaves the current account and restores the Switch button', async () => {
+  let finish;
+  const view = fixture({ switchReply: () => new Promise(resolve => { finish = resolve; }) });
   await view.visit('antigravity:1');
+  const pending = view.action('switch', beta.id).click();
+  assert.equal(view.action('switch', beta.id).attributes['aria-disabled'], 'true');
   await view.action('switch', beta.id).click();
-  assert.ok(view.text().includes(t('settings.agy.blockDescription')));
-  assert.ok(view.text().includes(t('settings.agy.process', { name: 'agy.exe', pid: 12 })));
-  assert.equal(view.document.activeElement, view.action('cancel'));
-  await view.action('confirm').click({ detail: 2 });
   assert.deepEqual(view.switches, [[beta.id]]);
-  await view.action('cancel').click();
-  assert.equal(view.action('confirm'), undefined);
-  assert.equal(view.switches.length, 1);
-
-  await view.action('switch', beta.id).click();
-  await view.action('confirm').click({ detail: 0 });
-  assert.deepEqual(view.switches, [[beta.id], [beta.id], [beta.id, 'permit']]);
-  assert.equal(view.action('switch', beta.id), undefined);
-  assert.ok(view.text().includes('Beta ' + t('settings.agy.active')));
-  assert.ok(view.text().includes(t('settings.agy.switched')));
+  finish({ ok: false, code: 'cancelled' });
+  await pending;
+  assert.equal(view.action('switch', beta.id).attributes['aria-disabled'], 'false');
+  assert.equal(view.document.activeElement, view.action('switch', beta.id));
+  assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
+  assert.equal(view.text().includes(t('settings.agy.unexpected')), false);
 });
 
 test('ignores completions from a hidden card or an older cell visit', async () => {
@@ -116,9 +106,9 @@ test('ignores completions from a hidden card or an older cell visit', async () =
   assert.equal(view.action('switch'), undefined);
   await view.visit('antigravity:2', false);
   await view.visit('antigravity-group:2');
-  finish({ ok: false, code: 'blocked', blockers: [{ name: 'agy.exe', pid: 12 }], confirmationId: 'old' });
+  finish({ ok: true, accounts: [{ ...alpha, active: false }, { ...beta, active: true }] });
   await pending;
-  assert.equal(view.action('confirm'), undefined);
+  assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
   assert.equal(view.statusCalls.length, 2);
 });
 

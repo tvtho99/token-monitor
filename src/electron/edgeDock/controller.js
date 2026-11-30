@@ -356,11 +356,13 @@ function createEdgeDockController(deps) {
     return SURFACES.find((surface) => alive(windows[surface]) && windows[surface].webContents === sender) || null;
   }
 
-  function allowsAgySwitcher(event) {
-    const cell = cells[bubbleCell];
-    if (platform !== 'win32' || !running || drag || !bubbleVisible || !visibleTargets.bubble
-      || cell?.kind !== 'provider' || cell.provider !== 'antigravity' || surfaceFor(event.sender) !== 'bubble'
+  function allowsAgySwitcher(event, visibleOnly = true) {
+    if (platform !== 'win32' || !running || surfaceFor(event.sender) !== 'bubble'
       || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
+    if (visibleOnly) {
+      const cell = cells[bubbleCell];
+      if (drag || !bubbleVisible || !visibleTargets.bubble || cell?.kind !== 'provider' || cell.provider !== 'antigravity') return false;
+    }
     try {
       return path.relative(path.join(rendererDir, 'edgeDock', 'index.html'), fileURLToPath(event.senderFrame.url)) === '';
     } catch {

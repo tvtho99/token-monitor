@@ -37,7 +37,7 @@ contextBridge.exposeInMainWorld('tokenMonitorEdgeDock', {
   refreshLimits: () => ipcRenderer.invoke('edgeDock:refreshLimits'),
   ...(typeof process !== 'undefined' && process.platform === 'win32' ? {
     agySwitchStatus: () => ipcRenderer.invoke('edgeDock:agySwitchStatus'),
-    switchAgyAccount: (id, confirmationId) => ipcRenderer.invoke('edgeDock:switchAgyAccount', id, confirmationId),
+    switchAgyAccount: id => ipcRenderer.invoke('edgeDock:switchAgyAccount', id),
     onAgySwitchDismissed: (callback) => {
       const listener = () => callback();
       ipcRenderer.on('edgeDock:agySwitchDismissed', listener);

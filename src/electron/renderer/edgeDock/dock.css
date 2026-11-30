@@ -457,14 +457,6 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
    live-rate card's status so the two stat cards' headers read alike. */
 .edge-dock-card-status { color: var(--muted); font-size: 10.5px; flex: 0 0 auto; }
 
-.edge-dock-agy {
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-}
-
 .edge-dock-agy-button {
   min-height: 24px;
   padding: 3px 8px;
@@ -482,23 +474,12 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
 .edge-dock-agy-button:hover:not([aria-disabled="true"]) { background: rgba(var(--overlay-rgb), 0.14); }
 .edge-dock-agy-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
 .edge-dock-agy-button[aria-disabled="true"] { cursor: default; color: var(--muted); }
-.edge-dock-agy:has(> .edge-dock-agy-message:only-child:empty) { display: none; }
+.edge-dock-agy-message:empty { display: none; }
 .edge-dock-agy-message { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .limit-name > .edge-dock-agy-button { flex: 0 0 auto; }
 .edge-dock-agy-current, .edge-dock-agy-not-saved { flex: 0 0 auto; font-size: 10px; }
 .edge-dock-agy-current { color: var(--success); }
 .edge-dock-agy-not-saved { color: var(--muted); }
-.edge-dock-agy-blockers {
-  max-height: 126px;
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  padding: 0;
-  list-style: none;
-}
-.edge-dock-agy-confirmation > * { margin: 0 0 5px; }
-.edge-dock-agy-blockers { color: var(--muted); overflow-wrap: anywhere; }
-.edge-dock-agy-actions { display: flex; flex-wrap: wrap; gap: 5px; }
 
 .edge-dock-accounts {
   display: flex;

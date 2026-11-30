@@ -50,6 +50,7 @@ async function smoke() {
   let active = 'alpha';
   let gammaId = null;
   const switches = [];
+  let resolvePrompt;
   const status = () => ({ ok: true, accounts: [
     { accountKey: 'key-alpha', id: 'alpha', accountDisplayName: 'Alpha', active: active === 'alpha' },
     { accountKey: 'key-beta', id: 'beta', accountDisplayName: 'Beta', active: active === 'beta' },
@@ -61,10 +62,12 @@ async function smoke() {
     statusReads++;
     return status();
   });
-  ipcMain.handle('edgeDock:switchAgyAccount', (_event, id, confirmationId) => {
-    switches.push([id, confirmationId]);
-    if (!confirmationId) return { ok: false, code: 'blocked', blockers: [{ pid: 42, name: 'agy.exe' }], confirmationId: 'permit' };
-    assert.equal(confirmationId, 'permit');
+  ipcMain.handle('edgeDock:switchAgyAccount', async (_event, ...args) => {
+    assert.equal(args.length, 1, 'renderer sends the account ID only');
+    const [id] = args;
+    switches.push(id);
+    const approved = await new Promise(resolve => { resolvePrompt = resolve; });
+    if (!approved) return { ok: false, code: 'cancelled' };
     active = id;
     return status();
   });
@@ -97,19 +100,20 @@ async function smoke() {
     rows.map(text => text.match(/Alpha|Beta|Local only|Gamma|Hidden/)?.[0])), ['Alpha', 'Beta', 'Local only', 'Gamma']);
   assert.equal(statusReads, 1);
   await click(action('switch', 'beta'));
-  await waitFor(find(action('confirm')) + '?.checkVisibility()', 'process confirmation');
-  assert.match(await js(find('.edge-dock-agy-blockers') + '.textContent'), /agy\.exe/);
-  assert.equal(await js('document.activeElement === ' + find(action('cancel'))), true);
-  await click(action('cancel'));
-  assert.deepEqual(switches, [['beta', undefined]]);
+  await waitFor(find(action('switch', 'beta')) + '?.getAttribute("aria-disabled") === "true"', 'pending native popup');
+  assert.equal(await js(find(action('confirm')) + ' === null'), true);
+  resolvePrompt(false);
+  await waitFor(find(action('switch', 'beta')) + '?.getAttribute("aria-disabled") === "false"', 'cancelled popup');
+  assert.deepEqual(switches, ['beta']);
   assert.equal(active, 'alpha');
   assert.equal(await js('document.activeElement === ' + find(action('switch', 'beta'))), true);
 
   await click(action('switch', 'beta'));
-  await click(action('confirm'));
+  await waitFor(find(action('switch', 'beta')) + '?.getAttribute("aria-disabled") === "true"', 'pending approval');
+  resolvePrompt(true);
   await waitFor(find(action('switch', 'alpha')) + '?.checkVisibility()', 'changed active account');
   assert.match(await js(row('.edge-dock-agy-current') + '.textContent'), /Beta.*In use by AGY/);
-  assert.deepEqual(switches, [['beta', undefined], ['beta', undefined], ['beta', 'permit']]);
+  assert.deepEqual(switches, ['beta', 'beta']);
   assert.equal(statusReads, 1);
 
   webContents.send('edgeDock:agySwitchDismissed');
@@ -119,9 +123,10 @@ async function smoke() {
   await waitFor(find(action('switch', 'gamma')) + '?.checkVisibility()', 'newly saved session on the reopened card');
   assert.equal(await js(find('.edge-dock-agy-not-saved') + ' === null'), true);
   await click(action('switch', 'alpha'));
-  await click(action('confirm'));
+  await waitFor(find(action('switch', 'alpha')) + '?.getAttribute("aria-disabled") === "true"', 'pending switch back');
+  resolvePrompt(true);
   await waitFor(find(action('switch', 'beta')) + '?.checkVisibility()', 'switched back to Alpha');
-  assert.deepEqual(switches.slice(-2), [['alpha', undefined], ['alpha', 'permit']]);
+  assert.deepEqual(switches, ['beta', 'beta', 'alpha']);
   assert.equal(statusReads, 2);
   payload.appearance.maskLimitAccountEmails = true;
   push();
@@ -135,7 +140,7 @@ async function smoke() {
   assert.equal(await js(find('[data-agy-action]') + ' === null'), true);
   assert.deepEqual(messages, [], 'unexpected renderer errors');
   dock.destroy();
-  console.log('PASS Edge Dock AGY per-account switching, missing quota, Not saved, cancel/confirm, active marker, and reopen');
+  console.log('PASS Edge Dock AGY per-account switching, missing quota, Not saved, native popup cancel/confirm, active marker, and reopen');
 }
 
 const deadline = setTimeout(() => { console.error('Edge Dock AGY smoke deadline'); app.exit(1); }, 30_000);

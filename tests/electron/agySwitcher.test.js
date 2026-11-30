@@ -2,8 +2,9 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAgySwitcher } = require('../../src/electron/providers/antigravity/agySwitcher');
+const { createAgySwitcher, dockSwitchPrompt } = require('../../src/electron/providers/antigravity/agySwitcher');
 const { accountKey } = require('../../src/shared/providers/antigravity/oauth');
+const { translate } = require('../../src/electron/renderer/i18n');
 
 const mainFrame = {};
 const sender = { mainFrame };
@@ -123,4 +124,86 @@ test('a dock status reply is discarded when the requesting detail has closed', a
   visible = false;
   complete(success);
   assert.deepEqual(await pending, { ok: false, code: 'forbidden' });
+});
+
+test('the Dock retries with the approved processes even if its hover card closes', async () => {
+  const calls = [];
+  let visible = true;
+  let approve = false;
+  let linked = ['a@example.test'];
+  const run = setup(async request => {
+    calls.push(request);
+    return request.approvedBlockers ? success : { ok: false, code: 'blocked', blockers };
+  }, {
+    allowSender: (candidate, surface, visibleOnly = true) =>
+      candidate === event && surface === 'dock' && (visible || !visibleOnly),
+    oauthAccounts: () => linked.map(accountEmail => ({ accountEmail })),
+    confirmDockSwitch: (candidate, displayed) => {
+      assert.equal(candidate, event);
+      assert.deepEqual(displayed, [{ pid: 42, name: 'agy.exe' }]);
+      if (approve) {
+        visible = false;
+        linked = ['a@example.test', 'b@example.test'];
+      }
+      return approve;
+    }
+  });
+
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a', confirmationId: 'spoofed' }, 'dock'),
+    { ok: false, code: 'invalid' });
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a', approvedBlockers: blockers }, 'dock'),
+    { ok: false, code: 'cancelled' });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0].approvedBlockers, undefined);
+
+  approve = true;
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: true, accounts: [] });
+  assert.equal(calls.length, 3);
+  assert.deepEqual(calls[2].approvedBlockers, blockers);
+  assert.equal(calls[2].id, 'save-a');
+  assert.deepEqual(calls[2].oauthEmails, linked);
+});
+
+test('the Dock cancels an approved retry if the originating window is gone', async () => {
+  let available = true;
+  const run = setup(async request => {
+    assert.equal(request.approvedBlockers, undefined);
+    return { ok: false, code: 'blocked', blockers };
+  }, {
+    allowSender: () => available,
+    confirmDockSwitch: () => {
+      available = false;
+      return true;
+    }
+  });
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: false, code: 'forbidden' });
+});
+
+
+test('the native warning lists each process and defaults to Cancel', () => {
+  const options = dockSwitchPrompt((key, values) => translate('en', key, values), [
+    { pid: 42, name: 'agy.exe' }, { pid: 43, name: 'Antigravity.exe' }
+  ]);
+  assert.equal(options.type, 'warning');
+  assert.equal(options.buttons[options.defaultId], 'Cancel');
+  assert.equal(options.buttons[options.cancelId], 'Cancel');
+  assert.equal(options.buttons[1], 'End processes and switch');
+  assert.match(options.detail, /agy\.exe \(PID 42\)/);
+  assert.match(options.detail, /Antigravity\.exe \(PID 43\)/);
+});
+
+test('the Dock reports a changed process list without reusing approval', async () => {
+  let prompts = 0;
+  const runs = [];
+  const run = setup(async request => {
+    runs.push(request);
+    return request.approvedBlockers
+      ? { ok: false, code: 'processesChanged', blockers: [{ ...blockers[0], pid: 99 }] }
+      : { ok: false, code: 'blocked', blockers };
+  }, { confirmDockSwitch: () => { prompts++; return true; } });
+
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: false, code: 'processesChanged' });
+  assert.equal(prompts, 1);
+  assert.equal(runs.length, 2);
+  assert.deepEqual(runs[1].approvedBlockers, blockers);
 });

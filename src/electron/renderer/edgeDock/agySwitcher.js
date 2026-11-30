@@ -11,7 +11,6 @@
   let pending = '';
   let accounts = [];
   let notice = '';
-  let confirmation = null;
 
   const tr = (key, values) => t('settings.agy.' + key, values);
   function setVisit(key, placed) {
@@ -22,7 +21,6 @@
       pending = '';
       accounts = [];
       notice = '';
-      confirmation = null;
     }
     // Main authorizes status only once the detail is visible.
     if (visit && placed && !statusRequested) {
@@ -58,7 +56,6 @@
 
   async function operate(kind, run, accountId) {
     const operation = revision;
-    confirmation = null;
     notice = '';
     pending = kind;
     if (kind === 'switch') requestRender();
@@ -75,33 +72,16 @@
     if (result?.ok === true) {
       accounts = dockRecords(result.accounts);
       notice = kind === 'switch' ? tr('switched') : '';
-    } else if (result?.confirmationId && result.blockers?.length && kind === 'switch') {
-      confirmation = { accountId, id: result.confirmationId, blockers: result.blockers, availableAt: Date.now() + 350 };
-    } else {
+    } else if (result?.code !== 'cancelled') {
       notice = errorMessage(result);
     }
     requestRender();
-    if (confirmation) focus('edgeDockAgyCancel');
-    else if (kind === 'switch') focus('edgeDockAgyAccount-' + accountId);
+    if (kind === 'switch') focus('edgeDockAgyAccount-' + accountId);
   }
 
-  function switchTo(accountId, permit) {
-    if (!visit || pending || (confirmation && !permit)) return;
-    return operate('switch', () => permit ? switchAccount(accountId, permit) : switchAccount(accountId), accountId);
-  }
-
-  function cancel() {
-    const { accountId } = confirmation;
-    confirmation = null;
-    requestRender();
-    focus('edgeDockAgyAccount-' + accountId);
-  }
-
-  function confirm(event) {
-    const approval = confirmation;
-    // Keep a double click on the first Switch action from approving process termination.
-    if (!approval || (event.detail > 0 && Date.now() < approval.availableAt)) return;
-    return switchTo(approval.accountId, approval.id);
+  function switchTo(accountId) {
+    if (!visit || pending) return;
+    return operate('switch', () => switchAccount(accountId), accountId);
   }
 
   function dockRecords(linkedAccounts) {
@@ -135,33 +115,15 @@
     action.id = id;
     action.dataset.agyId = account.id;
     action.setAttribute('aria-label', tr('rowAction', { action: tr('switch'), name: label || account.accountDisplayName }));
-    action.setAttribute('aria-disabled', String(Boolean(pending || confirmation)));
+    action.setAttribute('aria-disabled', String(Boolean(pending)));
     return action;
-  }
-
-  function confirmationNode() {
-    const prompt = el('section', 'edge-dock-agy-confirmation');
-    prompt.setAttribute('aria-labelledby', 'edgeDockAgyConfirmation');
-    const title = el('strong', '', tr('blockTitle'));
-    title.id = 'edgeDockAgyConfirmation';
-    const blockers = el('ul', 'edge-dock-agy-blockers');
-    blockers.append(...confirmation.blockers.map(blocker => el('li', '', tr('process', { name: blocker.name, pid: blocker.pid }))));
-    const actions = el('div', 'edge-dock-agy-actions');
-    const back = button('cancel', t('settings.common.cancel'), cancel);
-    back.id = 'edgeDockAgyCancel';
-    actions.append(back, button('confirm', tr('closeAndSwitch'), confirm));
-    prompt.append(title, el('p', 'edge-dock-agy-message', tr('blockDescription')), blockers, actions);
-    return prompt;
   }
 
   function renderFeedback() {
     if (!visit) return null;
-    const feedback = el('div', 'edge-dock-agy');
     const status = el('p', 'edge-dock-agy-message', pending === 'switch' ? tr('working') : notice);
     status.setAttribute('role', 'status');
-    feedback.append(status);
-    if (confirmation) feedback.append(confirmationNode());
-    return feedback;
+    return status;
   }
 
   return { setVisit, matchAccount, addMissingAccounts, renderAccountAction, renderFeedback };
