@@ -1467,6 +1467,34 @@ span.settings-note.settings-item-desc {
 .managed-account-row.disabled .managed-account-info {
   color: var(--muted);
 }
+.agy-switcher-panel,
+.agy-switcher-form {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+}
+.agy-switcher-panel {
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.agy-switcher-title { margin: 0; font-size: 0.75rem; }
+.agy-switcher-panel .settings-actions button { white-space: normal; }
+.agy-session-list { padding: 0; margin: 0; list-style: none; }
+.agy-session-row { grid-template-columns: minmax(0, 1fr); }
+.agy-session-name { font-size: 0.6875rem; }
+.agy-session-row :is(strong, p),
+.agy-switcher-panel > p { overflow-wrap: anywhere; }
+.agy-switcher-dialog { overscroll-behavior: contain; }
+.agy-switcher-field,
+.agy-switcher-ownership {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+}
+.agy-switcher-ownership { grid-template-columns: auto minmax(0, 1fr); }
+.agy-switcher-ownership input { accent-color: var(--accent); }
+.agy-switcher-field .credential-input { box-sizing: border-box; width: 100%; }
+.agy-switcher-field textarea.credential-input { height: auto; resize: vertical; }
 #minimaxKeyList .managed-account-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }

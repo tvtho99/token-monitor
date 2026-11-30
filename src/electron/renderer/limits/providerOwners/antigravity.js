@@ -14,11 +14,21 @@
  const { document, window, setAccountGroupExpanded, isSettingsSurfaceVisible, accountShellApi, t, renderSettingsSummaries, refreshStats } = host;
  const state = {antigravityAccountError: host.initial.antigravityAccountError, antigravitySignInBusy: host.initial.antigravitySignInBusy, antigravityAccountExpanded: host.initial.antigravityAccountExpanded};
  Object.defineProperty(state, 'settings', { get: host.getSettings });
+ const agyPanel = document.getElementById('agySwitcherPanel');
+ const switcher = agyPanel && window.tokenMonitor.agySwitcher && window.TokenMonitorAgySwitcher?.create({
+   document, container: agyPanel, t, getLocale: host.getLocale, getSettings: host.getSettings,
+   run: (command, input) => window.tokenMonitor.agySwitcher.run(command, input),
+   isVisible: () => isSettingsSurfaceVisible() && agyPanel.isConnected && !agyPanel.closest('.hidden'),
+   onChange: () => accountList?.refreshReadings()
+ });
+
 function setAntigravityAccountExpanded(expanded) {
   setAccountGroupExpanded('antigravity', expanded, 'antigravityAccountExpanded');
+  switcher?.sync();
 }
 
 function renderAntigravityStatus() {
+  switcher?.sync();
   if (!isSettingsSurfaceVisible()) return;
   const statusEl = document.getElementById('antigravityAccountStatus');
   const listEl = document.getElementById('antigravityAccountList');
@@ -48,7 +58,10 @@ function renderAntigravityStatus() {
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     enabled: (account, value) => window.tokenMonitor.antigravity.setAccountEnabled(account.id, value),
     remove: account => window.tokenMonitor.antigravity.removeAccount(account.id),
-    changed: result => { if (result.accounts) state.settings.antigravityManagedAccounts = result.accounts; }, refresh: renderAntigravityStatus, busy: () => state.antigravitySignInBusy,
+    inlineAction: switcher?.inlineAction,
+    setTooltip: host.setDetailTooltip && ((element, entries) => host.setDetailTooltip(element, entries, { centered: true })),
+    changed: result => { if (result.accounts) state.settings.antigravityManagedAccounts = result.accounts; },
+    refresh: renderAntigravityStatus, busy: () => state.antigravitySignInBusy || switcher?.busy(),
     readings: () => host.localProviderStatuses('antigravity'),
     status: { element: () => document.getElementById('antigravityAccountStatus'), empty: () => t('settings.antigravity.notConfigured') }
   });
@@ -102,6 +115,7 @@ function setup() {
     window.tokenMonitor.antigravity.onAccounts((accounts) => {
       state.settings.antigravityManagedAccounts = accounts || [];
       renderAntigravityStatus();
+      void switcher?.refresh();
     });
     window.tokenMonitor.antigravity.accounts().then((accounts) => {
       state.settings.antigravityManagedAccounts = accounts || [];
@@ -118,5 +132,5 @@ function setup() {
 
 
 }
- return { state, setAntigravityAccountExpanded, renderAntigravityStatus, refreshReadings: () => accountList?.refreshReadings(), startAntigravityLogin, setup };
+ return { state, setAntigravityAccountExpanded, renderAntigravityStatus, refreshReadings: () => accountList?.refreshReadings(), syncSwitcherVisibility: () => switcher?.sync(), startAntigravityLogin, setup };
 });

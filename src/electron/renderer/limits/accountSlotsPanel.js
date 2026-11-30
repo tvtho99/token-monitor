@@ -970,24 +970,24 @@
         }
         if (item.inlineButton) {
           const action = inlineAction(slot, item.name.textContent || account.accountDisplayName);
-          const runnable = Boolean(action?.run);
+          const shown = Boolean(action?.run || action?.disabled);
           const current = Boolean(action?.current);
           item.inlineCommand = action?.run;
-          if (!runnable && document.activeElement === item.inlineButton) item.el.focus({ preventScroll: true });
-          item.inlineButton.hidden = !runnable;
+          if (!shown && document.activeElement === item.inlineButton) item.el.focus({ preventScroll: true });
+          item.inlineButton.hidden = !shown;
           item.currentLabel.hidden = !current;
           item.el.classList.toggle('is-current', current);
           if (current && item.currentLabel.textContent !== action.label) item.currentLabel.textContent = action.label;
-          const tip = runnable ? action.label : '';
+          const tip = shown ? action.label : '';
           if (item.inlineTip !== tip) {
             item.inlineTip = tip;
             setTooltip?.(item.inlineButton, tip ? [{ full: tip }] : null);
           }
-          if (runnable) {
+          if (shown) {
             // The tooltip stays short; the spoken name says which account it switches to.
             item.inlineButton.setAttribute('aria-label', action.ariaLabel || action.label);
             item.inlineButton.classList.toggle('is-pending', Boolean(action.pending));
-            item.inlineButton.setAttribute('aria-disabled', String(Boolean(action.pending || isBusy() || operationsPending || presentationPending)));
+            item.inlineButton.setAttribute('aria-disabled', String(Boolean(action.disabled || action.pending || isBusy() || operationsPending || presentationPending)));
           }
         }
         const permission = permissions(slot);

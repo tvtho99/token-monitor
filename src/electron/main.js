@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const crypto = require('node:crypto');
 const os = require('node:os');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { contentSecurityPolicyForRequest } = require('./contentSecurityPolicy');
 const { initializeHubProfiles, hubProfilesForRenderer, prepareHubProfilePatch } = require('./hubProfiles');
 const { app, BaseWindow, BrowserWindow, WebContentsView, clipboard, dialog, globalShortcut, ipcMain, nativeImage, nativeTheme, net, Notification, powerMonitor, protocol, screen, session, shell, systemPreferences, webContents } = require('electron');
@@ -1061,6 +1062,33 @@ function addAntigravityManagedAccount(...args) { return antigravityAccountServic
 function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccountService().cancelAntigravityManagedAccountLogin(...args); }
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
+
+const { createAgySwitcher, runAgySwitcherHelper } = require('./providers/antigravity/agySwitcher');
+const runAgySwitcher = createAgySwitcher({
+  allowSender(event) {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
+      || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
+    try {
+      return path.relative(path.join(__dirname, 'renderer', 'index.html'), fileURLToPath(event.senderFrame.url)) === '';
+    } catch {
+      return false;
+    }
+  },
+  storePath: () => path.join(app.getPath('userData'), 'agy-switcher-accounts.json'),
+  oauthEmails() {
+    const service = antigravityAccountService();
+    return service.antigravityAccountsForRenderer()
+      .filter(account => service.readAntigravityCredential(account.id)?.refreshToken)
+      .map(account => account.accountEmail);
+  },
+  runHelper(request) {
+    const helperDirectory = app.isPackaged
+      ? path.join(process.resourcesPath, 'windows-agy')
+      : path.join(__dirname, '..', '..', 'build', 'windows-agy');
+    return runAgySwitcherHelper(path.join(helperDirectory, 'TokenMonitor.AgySwitcher.exe'), request);
+  }
+});
+
 
 const { createMimoAccountService } = require('./providers/mimo/accountService');
 let mimoAccountsOwner;
@@ -9355,6 +9383,7 @@ app.whenReady().then(() => {
       .catch((error) => ({ ok: false, error: error.message }));
   });
   ipcMain.handle('app:openUserData', () => shell.openPath(app.getPath('userData')));
+  if (process.platform === 'win32') ipcMain.handle('agy-switcher:run', runAgySwitcher);
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());
   ipcMain.handle('workbuddy:addAccount', (_event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm)));

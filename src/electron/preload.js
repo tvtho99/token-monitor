@@ -135,6 +135,12 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
   repairClientSyncLock: (clientId) => ipcRenderer.invoke('usage:repairClientSyncLock', clientId),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   openUserData: () => ipcRenderer.invoke('app:openUserData'),
+  ...(typeof process !== 'undefined' && process.platform === 'win32' ? {
+    agySwitcher: {
+      run: (command, input) => ipcRenderer.invoke('agy-switcher:run', command, input)
+    }
+  } : {}),
+
   antigravity: {
     accounts: () => ipcRenderer.invoke('antigravity:accounts'),
     addAccount: () => ipcRenderer.invoke('antigravity:addAccount'),

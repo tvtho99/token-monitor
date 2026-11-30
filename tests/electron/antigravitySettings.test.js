@@ -15,7 +15,7 @@ function readAccountOwnersAndMain() {
 const root = path.join(__dirname, '..', '..');
 const read = (file) => fs.readFileSync(path.join(root, file), 'utf8');
 
-test('Antigravity settings manage quota accounts without exposing a local account switch', () => {
+test('Antigravity settings keep quota account IPC separate from local AGY switching', () => {
   const html = read('src/electron/renderer/index.html');
   const app = read('src/electron/renderer/limits/providerOwners/antigravity.js') + '\n' + read('src/electron/renderer/app.js');
   const preload = read('src/electron/preload.js');
@@ -53,7 +53,8 @@ test('Antigravity settings manage quota accounts without exposing a local accoun
   assert.match(antigravitySetup, /refreshStats\(\{ force: true \}\)\.catch\(\(\) => \{\}\)/);
   assert.doesNotMatch(antigravitySetup, /await refreshStats\(\{ force: true \}\);/);
   assert.doesNotMatch(antigravityRenderer, /managed-account-remove-label/);
-  assert.doesNotMatch(app, /antigravitySystemSwitch|switchAntigravityAccount/);
+  assert.match(html, /id="agySwitcherPanel"/);
+  assert.match(preload, /ipcRenderer\.invoke\('agy-switcher:run', command, input\)/);
   assert.match(preload, /addAccount: \(\) => ipcRenderer\.invoke\('antigravity:addAccount'\)/);
   assert.match(preload, /cancelLogin: \(\) => ipcRenderer\.invoke\('antigravity:cancelLogin'\)/);
 });

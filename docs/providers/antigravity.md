@@ -136,6 +136,17 @@ Remote quota collection uses the Cloud Code bootstrap, onboarding, grouped quota
 
 A generic `403 PERMISSION_DENIED` may mean that one quota endpoint is unavailable and must continue through the existing fallbacks. Only a 403 that explicitly asks the user to verify the account at `accounts.google.com` becomes `actionRequired: accountVerification`; the UI then directs the user to open Antigravity, complete verification, and refresh. Never forward the provider-supplied verification URL because it may contain account-specific parameters.
 
+### Windows account switching in the fork
+
+The Windows x64 fork can switch the native session used by the agy CLI and Antigravity Desktop 2.0. Add the Google account under **Settings → AI Tool Limits → Antigravity**, then save the current session from **AGY sessions**. The saved session must come from a sign-in in agy or Antigravity Desktop. Token Monitor's browser OAuth continues to supply the separate quota account and matches the saved session by email.
+
+Quit AGY Switcher, then use **Import from AGY Switcher** to copy eligible existing sessions. Sign in to each corresponding Google account in Token Monitor first. Repeating the import preserves entries already saved in Token Monitor. Backups and snapshots live in the Token Monitor namespace of Windows Credential Manager. The separate account file in desktop user data contains metadata only. Removing a saved session leaves the active native login and the Token Monitor quota account intact.
+
+Close agy and Antigravity Desktop before switching, or review the process list and confirm closing them. Restart the native client after switching. If a previous switch left a backup, keep that backup until its recovery has been resolved. A local quota marker is for reference and clears from the display when its reset time passes.
+
+MinGW-w64 x64 with GCC and objdump is required on the Windows build machine. Run **npm run build:windows-agy** before **npm start** for local development. The Windows packaging hook builds and bundles the helper. Run the native checks with `pwsh -NoProfile -File src/windows-agy/tests/run.ps1` and the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`. Before retiring AGY Switcher, import and test both directions between two accounts in the native client.
+
+
 ### Quota mapping
 
 Grouped quota responses map into the normalized limits windows used by every provider. Preserve the distinction between:
