@@ -19,7 +19,7 @@ function setup(runHelper, extra = {}) {
   });
 }
 
-test('only the trusted Windows settings renderer can invoke native commands', async () => {
+test('rejects native commands from untrusted settings and non-Windows callers', async () => {
   let calls = 0;
   const runHelper = async () => { calls++; return success; };
   const run = setup(runHelper);
@@ -30,20 +30,20 @@ test('only the trusted Windows settings renderer can invoke native commands', as
   assert.equal(calls, 0);
 });
 
-test('native helper receives only host-owned inputs and returns allowlisted account metadata', async () => {
+test('one-click capture sends only host-owned inputs and returns allowlisted account metadata', async () => {
+  const fresh = { ...accounts[0], id: 'fresh', label: 'a@example.test', plan: null };
   const run = setup(async (input) => {
     assert.deepEqual(input, {
-      command: 'capture', email: 'a@example.test', label: 'Account A', plan: 'pro', ownershipConfirmed: true,
-      storePath: 'private-store/accounts.json', oauthEmails: ['a@example.test']
+      command: 'capture', storePath: 'private-store/accounts.json', oauthEmails: ['a@example.test']
     });
-    return { ...success, token: 'ignored', accounts: [{ ...accounts[0], credential: 'ignored' }] };
+    return { ...success, token: 'ignored', accounts: [{ ...fresh, credential: 'ignored' }] };
   });
-  assert.deepEqual(await run(event, 'capture', { email: 'unlinked@example.test', label: 'x', plan: 'pro', ownershipConfirmed: true }),
-    { ok: false, code: 'oauthRequired' });
+  const noOAuth = setup(() => assert.fail('must not start capture without a local OAuth account'), { oauthEmails: () => [] });
+  assert.deepEqual(await noOAuth(event, 'capture'), { ok: false, code: 'oauthRequired' });
   assert.deepEqual(await run(event, 'capture', {
-    email: ' A@example.test ', label: ' Account A ', plan: 'pro', ownershipConfirmed: true,
+    email: 'untrusted@example.test', label: 'untrusted', plan: 'ultra', ownershipConfirmed: false,
     storePath: 'untrusted', oauthEmails: ['unsafe'], approvedBlockers: blockers
-  }), success);
+  }), { ...success, accounts: [fresh] });
 });
 
 test('switch confirmation is bound to the requesting frame and account, single use, and re-enters the helper with fresh OAuth links', async () => {
@@ -71,9 +71,46 @@ test('overlapping operations cannot start another helper and native failures sta
   let complete;
   const run = setup(() => new Promise((resolve) => { complete = resolve; }));
   const pending = run(event, 'switch', { id: 'save-a' });
-  assert.deepEqual(await run(event, 'import'), { ok: false, code: 'busy' });
+  assert.deepEqual(await run(event, 'remove', { id: 'save-a' }), { ok: false, code: 'busy' });
   complete({ ok: false, code: 'switchFailed', rolledBack: true, error: 'credential detail' });
   assert.deepEqual(await pending, { ok: false, code: 'switchFailed', rolledBack: true });
   const failing = setup(async () => { throw new Error('private details'); });
   assert.deepEqual(await failing(event, 'status'), { ok: false, code: 'unavailable' });
+});
+
+test('the Dock gets only linked switch targets and cannot manage saved sessions', async () => {
+  const dockFrame = {};
+  const dockSender = { mainFrame: dockFrame };
+  const dockEvent = { sender: dockSender, senderFrame: dockFrame };
+  const linked = { ...accounts[0], id: 'save-b', email: 'b@example.test', label: 'b@example.test' };
+  const unlinked = { ...accounts[0], id: 'save-c', email: 'c@example.test', label: 'Unlinked' };
+  const calls = [];
+  const run = setup(async (request) => {
+    calls.push(request.command);
+    return { ...success, accounts: [...accounts, linked, unlinked] };
+  }, {
+    allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
+    oauthEmails: () => ['a@example.test', 'b@example.test'],
+    dockAccountLabel: label => label.includes('@') ? 'Masked' : label
+  });
+  assert.deepEqual(await run(event, 'import'), { ok: false, code: 'invalid' });
+  assert.deepEqual(await run(dockEvent, 'remove', { id: 'save-a' }, 'dock'), { ok: false, code: 'forbidden' });
+  assert.deepEqual(await run(event, 'status', {}, 'dock'), { ok: false, code: 'forbidden' });
+  assert.deepEqual(await run(dockEvent, 'status', {}, 'dock'), {
+    ok: true,
+    accounts: [{ id: 'save-a', label: 'Account A', active: true }, { id: 'save-b', label: 'Masked', active: false }]
+  });
+  assert.deepEqual(calls, ['status']);
+});
+
+test('a dock status reply is discarded when the requesting detail has closed', async () => {
+  let visible = true;
+  let complete;
+  const run = setup(() => new Promise(resolve => { complete = resolve; }), {
+    allowSender: () => visible
+  });
+  const pending = run(event, 'status', {}, 'dock');
+  visible = false;
+  complete(success);
+  assert.deepEqual(await pending, { ok: false, code: 'forbidden' });
 });

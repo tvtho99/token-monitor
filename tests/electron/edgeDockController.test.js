@@ -3,6 +3,8 @@
 const assert = require('node:assert/strict');
 const { EventEmitter } = require('node:events');
 const test = require('node:test');
+const path = require('node:path');
+const { pathToFileURL } = require('node:url');
 const { THEME_PRESETS } = require('../../src/electron/renderer/themePresets');
 
 const { createEdgeDockController } = require('../../src/electron/edgeDock/controller');
@@ -3042,4 +3044,35 @@ test('the card refreshes one quota row and follows the probes in flight', async 
   // Only the card carries quota rows.
   assert.equal((await handler({ sender: fixture.windowFor('rail').webContents }, { provider: 'codex' })).ok, false);
   assert.equal(requests.length, 1);
+});
+
+test('AGY switch authorization follows the visible Windows Antigravity detail and its top-level frame', (t) => {
+  const fixture = createFixture();
+  t.after(() => fixture.controller.stop());
+  fixture.controller.setCells([
+    { id: 'antigravity', kind: 'provider', provider: 'antigravity', label: 'Antigravity' },
+    { id: 'codex', kind: 'provider', provider: 'codex', label: 'Codex' }
+  ]);
+  const bubble = fixture.windowFor('bubble').webContents;
+  const rail = fixture.windowFor('rail').webContents;
+  const frame = { url: pathToFileURL(path.resolve('/renderer', 'edgeDock', 'index.html')).href + '?surface=bubble' };
+  bubble.mainFrame = frame;
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: frame }), false);
+  fixture.ipcMain.emit('edgeDock:click', { sender: rail }, { cellIndex: 0 });
+  fixture.ipcMain.emit('edgeDock:bubbleSize', { sender: bubble }, { cellId: 'antigravity', height: 180 });
+
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: frame }), true);
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: rail, senderFrame: frame }), false);
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: { ...frame } }), false);
+  const localUrl = frame.url;
+  frame.url = 'https://example.test/edgeDock/index.html';
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: frame }), false);
+  frame.url = localUrl;
+
+  fixture.ipcMain.emit('edgeDock:dismiss', { sender: bubble });
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: frame }), false);
+  assert.equal(bubble.messages.some(message => message.channel === 'edgeDock:agySwitchDismissed'), true);
+  fixture.ipcMain.emit('edgeDock:click', { sender: rail }, { cellIndex: 1 });
+  fixture.ipcMain.emit('edgeDock:bubbleSize', { sender: bubble }, { cellId: 'codex', height: 180 });
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble, senderFrame: frame }), false);
 });

@@ -9,7 +9,7 @@ const { translate } = require('../../src/electron/renderer/i18n');
 const alpha = { id: 'alpha', email: 'alpha@example.test', label: 'Alpha', plan: 'pro' };
 const beta = { id: 'beta', email: 'beta@example.test', label: 'Beta', plan: 'ultra' };
 const oauth = email => ({ accountEmail: email });
-const ok = (accounts, liveEmail, extras = {}) => ({ ok: true, accounts, liveEmail, ...extras });
+const ok = (accounts, liveEmail) => ({ ok: true, accounts, liveEmail });
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
 function harness(run, { visible = false, masked = false, accounts = [alpha, beta].map(account => oauth(account.email)) } = {}) {
@@ -36,36 +36,81 @@ function harness(run, { visible = false, masked = false, accounts = [alpha, beta
     onChange() {}
   });
   const action = (key, id) => [...container.walk()].find(node => node.dataset.agyAction === key && (id === undefined || node.dataset.agyId === id));
-  return { document, container, switcher, calls, action,
+  const dialog = () => [...container.walk()].find(node => node.tagName === 'dialog');
+  const field = name => [...dialog().walk()].find(node => node.name === name);
+  const submit = () => [...dialog().walk()].find(node => node.tagName === 'form').listeners.submit({ preventDefault() {} });
+  return { document, container, switcher, calls, action, dialog, field, submit,
     async show(value = true) { visible = value; switcher.sync(); await flush(); } };
 }
 
-test('imports only on request, refreshes on reopen, and enables switching on newly saved OAuth accounts', async () => {
-  let imported = false;
-  const h = harness(async command => {
-    if (command === 'import') {
-      imported = true;
-      return ok([alpha, beta], alpha.email, { importSummary: { imported: 2, existing: 0, skipped: 1 } });
+async function capture(h) {
+  assert.equal(h.action('capture').disabled, false);
+  const result = h.action('capture').click();
+  assert.deepEqual(h.calls.at(-1), ['capture', {}]);
+  assert.equal(Boolean(h.dialog().open), false);
+  await result;
+}
+
+test('saves the live native session in one click even when the active account changed', async () => {
+  let active = alpha;
+  const snapshots = [];
+  const h = harness(async (command, input) => {
+    if (command === 'capture') {
+      assert.deepEqual(input, {});
+      if (snapshots.some(account => account.id === active.id)) return { ok: false, code: 'duplicate' };
+      snapshots.push({ ...active, label: active.email, plan: null });
+    } else {
+      assert.equal(command, 'status');
     }
-    assert.equal(command, 'status');
-    return ok(imported ? [alpha, beta] : [], alpha.email);
+    return ok([...snapshots], active.email);
   }, { masked: true });
   await h.show(false);
   assert.equal(h.calls.length, 0);
   await h.show();
+  assert.equal(Boolean(h.action('import')), false);
+  assert.match(h.container.textContent, /Save the active AGY session/);
   assert.equal(h.switcher.inlineAction(oauth(alpha.email), 'Alpha').current, true);
   assert.equal(h.switcher.inlineAction(oauth(beta.email), 'Beta').disabled, true);
   assert.equal(h.switcher.inlineAction({ ...oauth(beta.email), source: 'remote' }, 'Beta'), null);
-  await h.action('import').click();
-  assert.deepEqual(h.calls.map(([command]) => command), ['status', 'import']);
-  assert.equal(h.switcher.inlineAction(oauth(beta.email.toUpperCase()), 'Beta').disabled, undefined);
-  assert.match(h.container.textContent, /2 imported/);
+  await capture(h);
+  assert.match(h.container.textContent, /AGY session saved/);
+  assert.doesNotMatch(h.container.textContent, /Google AI Pro|Google AI Ultra/);
+  active = beta;
+  // Model a native sign-in without reloading the open settings panel.
+  assert.equal(h.switcher.inlineAction(oauth(alpha.email), 'Alpha').current, true);
+  await capture(h);
+  assert.deepEqual(snapshots.map(account => account.email), [alpha.email, beta.email]);
+  assert.equal(h.switcher.inlineAction(oauth(alpha.email.toUpperCase()), 'Alpha').disabled, undefined);
+  assert.equal(h.switcher.inlineAction(oauth(beta.email), 'Beta').current, true);
+  assert.deepEqual(h.calls.map(([command]) => command), ['status', 'capture', 'capture']);
   assert.doesNotMatch(h.container.textContent, /alpha@example\.test|beta@example\.test/);
+  active = alpha;
+  await capture(h);
+  assert.match(h.container.textContent, /already saved/);
+  assert.equal(h.switcher.inlineAction(oauth(alpha.email), 'Alpha').current, true);
+  assert.equal(snapshots.length, 2);
+  h.action('rename', alpha.id).click();
+  assert.notEqual(h.field('label').value, alpha.email);
+  h.action('cancel').click();
   await h.show(false);
   await h.show();
-  assert.deepEqual(h.calls.map(([command]) => command), ['status', 'import', 'status']);
+  assert.equal(h.calls.at(-1)[0], 'status');
 });
 
+test('the native capture result decides whether the active email matches a connected OAuth account', async () => {
+  const h = harness(async command => {
+    if (command === 'capture') return { ok: false, code: 'oauthRequired' };
+    assert.equal(command, 'status');
+    return ok([alpha], beta.email);
+  }, { accounts: [oauth(alpha.email)] });
+  await h.show();
+  await capture(h);
+  assert.match(h.container.textContent, /Add the matching Google OAuth account/);
+  assert.equal(h.action('rename', alpha.id).disabled, false);
+  const noOAuth = harness(async () => ok([], beta.email), { accounts: [] });
+  await noOAuth.show();
+  assert.equal(noOAuth.action('capture').disabled, true);
+});
 test('switch waits for explicit process confirmation and updates the active row', async () => {
   const h = harness(async (command, input) => {
     if (command === 'status') return ok([alpha, beta], alpha.email);
@@ -103,8 +148,8 @@ test('saves the current owned session and manages snapshot label, quota and remo
   let sessions = [];
   const h = harness(async (command, input) => {
     if (command === 'capture') {
-      assert.deepEqual(input, { email: alpha.email, label: 'Laptop', plan: 'ultra', ownershipConfirmed: true });
-      sessions = [{ ...alpha, label: input.label, plan: input.plan }];
+      assert.deepEqual(input, {});
+      sessions = [{ ...alpha, label: alpha.email, plan: null }];
     }
     if (command === 'rename') sessions = sessions.map(account => ({ ...account, label: input.label }));
     if (command === 'setQuota') sessions = sessions.map(account => ({
@@ -119,13 +164,8 @@ test('saves the current owned session and manages snapshot label, quota and remo
   const submit = () => [...dialog().walk()].find(node => node.tagName === 'form').listeners.submit({ preventDefault() {} });
 
   await h.show();
-  h.action('capture').click();
-  field('label').value = 'Laptop';
-  field('plan').value = 'ultra';
-  field('ownership').checked = true;
-  await submit();
-  assert.match(h.container.textContent, /Laptop/);
-  assert.equal(h.action('capture').disabled, true);
+  await capture(h);
+  assert.match(h.container.textContent, /alpha@example\.test/);
   h.action('rename', alpha.id).click();
   field('label').value = 'Personal';
   await submit();

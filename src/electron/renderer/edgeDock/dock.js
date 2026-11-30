@@ -77,6 +77,15 @@ const state = {
 };
 const maskSupport = new Map();
 
+const agySwitcher = surface === 'bubble' && bridge.agySwitchStatus && bridge.switchAgyAccount
+  ? window.TokenMonitorEdgeDockAgySwitcher.create({
+    document, t, readStatus: () => bridge.agySwitchStatus(),
+    switchAccount: (id, confirmationId) => bridge.switchAgyAccount(id, confirmationId),
+    requestRender: () => renderBubble(state.payload)
+  })
+  : null;
+if (agySwitcher) bridge.onAgySwitchDismissed?.(() => agySwitcher.setVisit(null));
+
 root.dataset.surface = surface;
 
 // Two persistent layers: the silhouette and the content. Rebuilding the whole
@@ -2246,6 +2255,8 @@ function renderBubble(payload) {
     return;
   }
   let card = cell.kind === 'stat' ? statCard(cell) : cell.kind === 'plugin' ? pluginCard(cell) : providerCard(cell);
+  const accountSwitcher = cell.kind === 'provider' && cell.provider === 'antigravity' ? agySwitcher?.render() : null;
+  if (accountSwitcher) card.prepend(accountSwitcher);
   card.dataset.cellId = cell.id;
   card.dataset.reveal = String(payload.reveal);
   card.style.transform = contentTransform;
@@ -2313,6 +2324,9 @@ const notchRenderer = surface === 'notch'
 function render(payload) {
   if (!payload || payload.surface !== surface) return;
   state.payload = payload;
+  agySwitcher?.setVisit(payload.cell?.kind === 'provider' && payload.cell.provider === 'antigravity'
+    ? JSON.stringify([payload.cell.id, payload.reveal])
+    : null);
   applyAppearance(payload);
   notchRenderer?.applyAppearance(payload);
   if (surface === 'notch') notchRenderer.applyMotion(payload.motion);

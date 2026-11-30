@@ -5,11 +5,11 @@ const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 
 const ID = /^(?!__backup__$)[a-z0-9_-]{1,64}$/;
-const COMMANDS = new Set(['status', 'capture', 'import', 'rename', 'remove', 'setQuota', 'switch']);
+const COMMANDS = new Set(['status', 'capture', 'rename', 'remove', 'setQuota', 'switch']);
 const NATIVE_ERRORS = new Set([
   'invalid', 'io', 'credential', 'notFound', 'badCredential', 'duplicate', 'ownershipRequired', 'full',
   'oauthRequired', 'legacyRunning', 'blocked', 'processesChanged', 'processScanFailed', 'pendingBackup',
-  'switchFailed', 'metadataAfterSwitch', 'invalidReset', 'importUnavailable'
+  'switchFailed', 'metadataAfterSwitch', 'invalidReset'
 ]);
 const CONFIRMATION_LIFETIME_MS = 60_000;
 const MAX_REQUEST_BYTES = 128 * 1024;
@@ -28,7 +28,7 @@ function accountForRenderer(account) {
     id: boundedText(account?.id, 64),
     email: normalizedEmail(account?.email),
     label: boundedText(account?.label, 127),
-    plan: account?.plan === 'ultra' ? 'ultra' : 'pro',
+    plan: ['pro', 'ultra'].includes(account?.plan) ? account.plan : null,
     resetAt: boundedText(account?.resetAt, 31) || null,
     lastUsedAt: boundedText(account?.lastUsedAt, 31) || null
   };
@@ -45,13 +45,14 @@ function failure(code) {
   return { ok: false, code };
 }
 
-function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthEmails, runHelper, now = Date.now }) {
+function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthEmails, runHelper, dockAccountLabel = value => value, now = Date.now }) {
   let busy = false;
   let confirmation;
 
-  return async function run(event, command, input = {}) {
+  return async function run(event, command, input = {}, surface = 'settings') {
     if (platform !== 'win32') return failure('unavailable');
-    if (!allowSender(event)) return failure('forbidden');
+    const dock = surface === 'dock';
+    if (!allowSender(event, surface) || (dock && command !== 'status' && command !== 'switch')) return failure('forbidden');
     if (!COMMANDS.has(command) || !input || typeof input !== 'object' || Array.isArray(input)) return failure('invalid');
     if (busy) return failure('busy');
 
@@ -60,16 +61,9 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
       if (typeof input.id !== 'string' || !ID.test(input.id)) return failure('invalid');
       request.id = input.id;
     }
-    if (command === 'capture' || command === 'rename') {
+    if (command === 'rename') {
       request.label = boundedText(input.label, 127).trim();
       if (!request.label) return failure('invalid');
-    }
-    if (command === 'capture') {
-      if (!['pro', 'ultra'].includes(input.plan)) return failure('invalid');
-      if (input.ownershipConfirmed !== true) return failure('ownershipRequired');
-      request.email = normalizedEmail(input.email);
-      request.plan = input.plan;
-      request.ownershipConfirmed = true;
     }
     if (command === 'setQuota') {
       request.resetText = input.resetText === null ? null : boundedText(input.resetText, 10_000).trim();
@@ -79,7 +73,7 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
       const current = confirmation;
       confirmation = undefined;
       if (input.confirmationId !== undefined) {
-        if (!current || input.confirmationId !== current.key || request.id !== current.id
+        if (!current || input.confirmationId !== current.key || request.id !== current.id || surface !== current.surface
           || event.sender !== current.sender || event.senderFrame !== current.frame || now() >= current.expires) {
           return failure('processesChanged');
         }
@@ -93,31 +87,32 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
     try {
       request.storePath = storePath();
       request.oauthEmails = [...new Set(oauthEmails().map(normalizedEmail).filter(Boolean))];
-      if (command === 'capture' && !request.oauthEmails.includes(request.email)) return failure('oauthRequired');
+      if (command === 'capture' && !request.oauthEmails.length) return failure('oauthRequired');
 
       const result = await runHelper(request);
+      if (dock && !allowSender(event, surface)) return failure('forbidden');
       if (result?.ok === true && Array.isArray(result.accounts) && result.accounts.length <= 32) {
-        const response = {
+        const accounts = result.accounts.map(accountForRenderer);
+        const liveEmail = normalizedEmail(result.liveEmail) || null;
+        if (!dock) return { ok: true, accounts, liveEmail };
+        return {
           ok: true,
-          accounts: result.accounts.map(accountForRenderer),
-          liveEmail: normalizedEmail(result.liveEmail) || null
+          accounts: accounts.filter(account => ID.test(account.id) && request.oauthEmails.includes(account.email))
+            .map(account => ({
+              id: account.id,
+              label: dockAccountLabel(account.label || account.email),
+              active: account.email === liveEmail
+            }))
         };
-        if (command === 'import' && result.importSummary) {
-          const { imported, existing, skipped } = result.importSummary;
-          if ([imported, existing, skipped].every(value => Number.isInteger(value) && value >= 0 && value <= 32)) {
-            response.importSummary = { imported, existing, skipped };
-          }
-        }
-        return response;
       }
       if (result?.ok !== false || !NATIVE_ERRORS.has(result.code)) return failure('unavailable');
       const response = failure(result.code);
       if (result.code === 'switchFailed' && typeof result.rolledBack === 'boolean') response.rolledBack = result.rolledBack;
       if (command === 'switch' && ['blocked', 'processesChanged'].includes(result.code)) {
         const blockers = blockersFromNative(result.blockers);
-        if (blockers.length && allowSender(event)) {
+        if (blockers.length && allowSender(event, surface)) {
           const key = randomUUID();
-          confirmation = { key, id: request.id, sender: event.sender, frame: event.senderFrame, blockers, expires: now() + CONFIRMATION_LIFETIME_MS };
+          confirmation = { key, id: request.id, surface, sender: event.sender, frame: event.senderFrame, blockers, expires: now() + CONFIRMATION_LIFETIME_MS };
           response.confirmationId = key;
           response.blockers = blockers.map(({ pid, name }) => ({ pid, name }));
         }

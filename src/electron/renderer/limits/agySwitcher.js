@@ -10,7 +10,7 @@
   const errors = new Set([
     'unavailable', 'legacyRunning', 'pendingBackup', 'metadataAfterSwitch', 'processesChanged',
     'blocked', 'notFound', 'badCredential', 'oauthRequired', 'invalid', 'duplicate',
-    'importUnavailable', 'processScanFailed',
+    'processScanFailed',
     'full', 'io', 'credential', 'invalidReset', 'ownershipRequired', 'busy'
   ]);
 
@@ -35,10 +35,10 @@
     container.setAttribute('aria-labelledby', title.id);
     const actions = make('div', 'settings-actions');
     const refreshButton = button('refresh', () => refresh());
-    const importButton = button('import', () => operate('import'));
-    const captureButton = button('capture', () => openCapture());
-    actions.append(captureButton, importButton, refreshButton);
+    const captureButton = button('capture', () => operate('capture'));
+    actions.append(captureButton, refreshButton);
 
+    const help = make('p', 'settings-note');
     const current = make('p', 'settings-note');
     const notice = make('p', 'settings-note');
     notice.setAttribute('role', 'status');
@@ -50,7 +50,7 @@
     dialog.setAttribute('aria-describedby', 'agySwitcherDialogDescription');
     dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
     dialog.addEventListener('close', () => { if (!dialog.open) dialog.replaceChildren(); });
-    container.append(title, current, actions, notice, error, list, dialog);
+    container.append(title, help, current, actions, notice, error, list, dialog);
     container.hidden = false;
 
     let state = null;
@@ -58,7 +58,6 @@
     let switchId = '';
     let errorKey = '';
     let noticeKey = '';
-    let noticeParams;
     let visible = false;
     let refreshQueued = false;
     let quotaTimer;
@@ -77,10 +76,9 @@
       title.textContent = tr('title');
       refreshButton.textContent = t('settings.common.refresh');
       captureButton.textContent = tr('capture');
-      importButton.textContent = tr('import');
+      help.textContent = tr('captureHelp');
       refreshButton.disabled = Boolean(pending);
-      importButton.disabled = Boolean(pending || emails.size === 0 || !state && (!errorKey || errorKey === 'unavailable'));
-      captureButton.disabled = Boolean(pending || !emails.has(liveKey()) || saved(state?.liveEmail));
+      captureButton.disabled = Boolean(pending || !emails.size);
       container.setAttribute('aria-busy', String(Boolean(pending)));
 
       current.textContent = state?.liveEmail
@@ -89,9 +87,8 @@
       error.textContent = errorKey ? tr(errorKey) : '';
       error.hidden = !errorKey;
       notice.textContent = pending ? tr(pending === 'status' ? 'loading' : 'working')
-        : noticeKey ? tr(noticeKey, noticeParams)
-          : state && !emails.size ? tr('oauthRequired')
-            : state && !state.accounts.length ? tr('empty') : '';
+        : noticeKey ? tr(noticeKey)
+          : state && !emails.size ? tr('oauthRequired') : '';
       notice.hidden = !notice.textContent;
 
       const now = Date.now();
@@ -120,7 +117,7 @@
       const outOfQuota = Date.parse(account.resetAt) > now;
       const name = make('strong', 'agy-session-name', mask(account.label) || mask(account.email));
       const meta = [mask(account.label) !== mask(account.email) ? mask(account.email) : '',
-        tr(account.plan === 'ultra' ? 'ultra' : 'pro'), isActive(account.email) ? tr('active') : '',
+        ['pro', 'ultra'].includes(account.plan) ? tr(account.plan) : '', isActive(account.email) ? tr('active') : '',
         linked ? '' : tr('unlinked'), outOfQuota ? tr('outOfQuota', { time: date(account.resetAt) }) : tr('ready'),
         Number.isFinite(Date.parse(account.lastUsedAt)) ? tr('lastUsed', { time: date(account.lastUsedAt) }) : ''];
       const detail = make('p', 'settings-note', meta.filter(Boolean).join(' · '));
@@ -194,18 +191,14 @@
       const result = await request(command, input);
       if (result.ok) {
         state = result;
-        if (command === 'switch') noticeKey = 'switched';
-        if (result.importSummary) {
-          noticeKey = 'importResult';
-          noticeParams = result.importSummary;
-        }
+        noticeKey = command === 'capture' ? 'captureSaved' : command === 'switch' ? 'switched' : '';
       } else if (!result.confirmationId) {
         errorKey = result.code === 'switchFailed'
           ? (result.rolledBack ? 'restored' : 'recoveryFailed')
           : errors.has(result.code) ? result.code : 'unexpected';
         if (command === 'switch' && ['switchFailed', 'metadataAfterSwitch'].includes(result.code)
           || command === 'remove' && ['credential', 'io'].includes(result.code)
-          || command === 'capture' && ['badCredential', 'notFound', 'oauthRequired'].includes(result.code)) {
+          || command === 'capture' && ['badCredential', 'notFound', 'oauthRequired', 'duplicate'].includes(result.code)) {
           const latest = await request('status', {});
           state = latest.ok ? latest : null;
         }
@@ -295,15 +288,14 @@
     }
 
     function field(tag, key, value = '') {
-      const label = make('label', tag === 'input' && key === 'ownership' ? 'agy-switcher-ownership' : 'agy-switcher-field');
-      const control = make(tag, key === 'ownership' ? '' : 'credential-input');
+      const label = make('label', 'agy-switcher-field');
+      const control = make(tag, 'credential-input');
       control.name = key;
       control.autocomplete = 'off';
       control.spellcheck = false;
-      if (tag !== 'select') control.value = value;
+      control.value = value;
       control.required = true;
-      if (key === 'ownership') label.append(control, make('span', '', tr(key)));
-      else label.append(make('span', '', tr(key)), control);
+      label.append(make('span', '', tr(key)), control);
       return { label, control };
     }
 
@@ -314,25 +306,10 @@
       return name;
     }
 
-    function openCapture() {
-      const email = state.liveEmail;
-      const name = labelField('');
-      const plan = field('select', 'plan');
-      for (const value of ['pro', 'ultra']) {
-        const option = make('option', '', tr(value));
-        option.value = value;
-        plan.control.append(option);
-      }
-      const owner = field('input', 'ownership');
-      owner.control.type = 'checkbox';
-      showDialog({ titleText: tr('capture'), description: tr('activeEmail', { email: mask(email) }),
-        fields: [name.label, plan.label, owner.label], submitText: t('settings.common.save'),
-        submit: () => operate('capture', { email, label: name.control.value, plan: plan.control.value, ownershipConfirmed: owner.control.checked })
-      });
-    }
-
     function openRename(account) {
-      const name = labelField(account.label);
+      const visibleLabel = mask(account.label);
+      const name = labelField(visibleLabel === account.label ? account.label : '');
+      if (visibleLabel !== account.label) name.control.placeholder = visibleLabel;
       showDialog({ titleText: t('settings.slots.rename'), description: mask(account.email),
         fields: [name.label], submitText: t('settings.common.save'),
         submit: () => operate('rename', { id: account.id, label: name.control.value })

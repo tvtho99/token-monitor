@@ -41,33 +41,39 @@ const oauthAccounts = fakeAccounts.map(({ id, email, label }) => ({
   id: 'oauth-' + id, accountKey: 'antigravity:' + id, accountEmail: email, accountName: label, enabled: true
 }));
 let activeEmail = fakeAccounts[0].email;
-let savedAccounts = [];
+const savedAccounts = [];
 const commands = [];
 
 function runAgySwitcher(_event, command, input) {
   commands.push({ command, input });
-  const status = () => ({ ok: true, accounts: savedAccounts, liveEmail: activeEmail });
+  const status = () => ({ ok: true, accounts: [...savedAccounts], liveEmail: activeEmail });
   if (command === 'status') return status();
-  if (command === 'import') {
-    const existing = savedAccounts.length;
-    savedAccounts = fakeAccounts;
-    return { ...status(), importSummary: { imported: 2 - existing, existing, skipped: 0 } };
+  if (command === 'capture') {
+    const account = fakeAccounts.find(entry => entry.email === activeEmail);
+    assert.deepEqual(input, {});
+    assert.equal(savedAccounts.some(entry => entry.id === account.id), false);
+    savedAccounts.push({ ...account, label: account.email, plan: null });
+    return status();
   }
   if (command === 'switch') {
-    assert.equal(input.id, 'beta');
-    if (!input.confirmationId) {
-      return {
-        ok: false, code: 'blocked', blockers: [{ pid: 1234, name: 'agy.exe' }],
-        confirmationId: 'close-agy-for-beta'
-      };
+    const target = savedAccounts.find(account => account.id === input.id);
+    assert.ok(target, 'switch target is a saved session');
+    if (target.id === 'alpha') {
+      if (!input.confirmationId) {
+        return {
+          ok: false, code: 'blocked', blockers: [{ pid: 1234, name: 'agy.exe' }],
+          confirmationId: 'close-agy-for-alpha'
+        };
+      }
+      assert.equal(input.confirmationId, 'close-agy-for-alpha');
+    } else {
+      assert.equal(input.confirmationId, undefined);
     }
-    assert.equal(input.confirmationId, 'close-agy-for-beta');
-    activeEmail = fakeAccounts[1].email;
+    activeEmail = target.email;
     return status();
   }
   throw new Error('Unexpected AGY command ' + command);
 }
-
 async function smoke() {
   let settings = {
     ...settingsDefaults(), language: 'en', systemGlass: false, reduceMotion: 'on',
@@ -125,45 +131,61 @@ async function smoke() {
     await waitFor(available(selector), selector);
     await js('(element => { element.focus({ preventScroll: true }); element.click(); })(' + find(selector) + ')');
   };
-  const button = action => '[data-agy-action="' + action + '"]';
+  const button = action => '#agySwitcherPanel [data-agy-action="' + action + '"]';
   const slot = id => '.slot-row[data-slot-id="oauth-' + id + '"]';
   const active = id => slot(id) + ' .slot-current-label';
-  const betaSwitch = slot('beta') + ' .slot-inline-action';
-  const dialog = 'dialog[open]';
+  const switchButton = id => slot(id) + ' .slot-inline-action';
+  const dialog = '#agySwitcherPanel dialog[open]';
+
+  async function saveSession(account) {
+    await click(button('capture'));
+    assert.equal(await js('Boolean(' + find(dialog) + ')'), false, 'capture opens no dialog');
+    await waitFor('Boolean(' + find(button('rename') + '[data-agy-id="' + account.id + '"]') + ')', 'saved session for ' + account.id);
+    assert.equal(await js('Boolean(' + find(dialog) + ')'), false, 'capture leaves no dialog open');
+  }
 
   await waitFor('state.stats?.periods?.today?.totalTokens === 42', 'app initialization');
   await click('#settingsButton');
   await click('[data-settings-section="limits"]');
   await click('.limit-provider-row[data-provider="antigravity"] .limit-provider-main');
-  await waitFor(available(button('import')), 'AGY management actions');
-  assert.equal(await js(available(betaSwitch)), false, 'switch requires an imported session');
+  await waitFor(available(button('capture')), 'AGY management actions');
+  assert.equal(await js(available(switchButton('beta'))), false, 'switch requires a saved session');
+  assert.equal(await js('Boolean(' + find(button('import')) + ')'), false, 'AGY has no import action');
 
-  await click(button('import'));
-  await waitFor(available(betaSwitch) + ' && ' + available(active('alpha')), 'both imported accounts');
+  await saveSession(fakeAccounts[0]);
+  activeEmail = fakeAccounts[1].email; // Model a native sign-in while Settings still displays the first account.
+  assert.equal(await js(available(active('alpha'))), true);
+  await saveSession(fakeAccounts[1]);
+  await waitFor(available(active('beta')) + ' && ' + available(switchButton('alpha')), 'second native sign-in');
+  assert.deepEqual(commands.filter(call => call.command === 'capture').map(call => call.input), [{}, {}]);
+  assert.deepEqual(savedAccounts.map(account => account.email), fakeAccounts.map(account => account.email));
+  assert.doesNotMatch(await js(find('#agySwitcherPanel') + '.textContent'), /Google AI Pro|Google AI Ultra/);
   assert.equal(await js('document.querySelectorAll("#antigravityAccountList .slot-row").length'), 2);
-  assert.equal(commands.filter(call => call.command === 'import').length, 1);
+  assert.equal(await js('document.querySelectorAll("#agySwitcherPanel .agy-session-row").length'), 2);
   assert.equal(await js('(() => { const panel = document.querySelector("#agySwitcherPanel"); return panel.scrollWidth <= panel.clientWidth + 1; })()'), true, 'AGY panel fits the widget');
 
-  await click(betaSwitch);
+  await click(switchButton('alpha'));
   await waitFor('Boolean(' + find(dialog) + '?.textContent?.includes("agy.exe"))', 'process warning');
   assert.equal(await js('document.activeElement === ' + find(button('cancel'))), true, 'process warning initially focuses Cancel');
   await click(button('cancel'));
   await waitFor('!' + find(dialog), 'confirmation dismissed');
   assert.equal(commands.filter(call => call.command === 'switch').length, 1);
-  assert.equal(activeEmail, fakeAccounts[0].email);
-  assert.equal(await js(available(active('alpha'))), true);
+  assert.equal(activeEmail, fakeAccounts[1].email);
+  assert.equal(await js(available(active('beta'))), true);
 
-  await click(betaSwitch);
+  await click(switchButton('alpha'));
   await waitFor('Boolean(' + find(dialog) + ')', 'second process warning');
   await pause(400);
   await click(button('confirm'));
-  await waitFor(available(active('beta')), 'updated active account');
-  assert.equal(commands.filter(call => call.command === 'switch').length, 3);
+  await waitFor(available(active('alpha')), 'switched to the first account');
+  assert.equal(activeEmail, fakeAccounts[0].email);
+  await click(switchButton('beta'));
+  await waitFor(available(active('beta')), 'switched back to the second account');
+  assert.deepEqual(commands.filter(call => call.command === 'switch').map(call => call.input.id), ['alpha', 'alpha', 'alpha', 'beta']);
   assert.equal(activeEmail, fakeAccounts[1].email);
-  assert.equal(await js(available(active('alpha'))), false);
   assert.deepEqual(errors, [], 'unexpected renderer console errors');
   win.destroy();
-  console.log('PASS AGY import, process-warning cancel and confirm, active account, and panel fit');
+  console.log('PASS AGY one-click capture without refresh or a dialog, process-warning cancel and confirm, switching both directions, and panel fit');
 }
 
 const deadline = setTimeout(() => {

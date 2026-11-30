@@ -1,6 +1,4 @@
-// store.h - metadata tài khoản + tài khoản đang active, lưu ở accounts.json.
-// Cùng file và cùng schema với bản Tauri (%APPDATA%\dev.agyswitcher.app\accounts.json),
-// nên tài khoản đã lưu dùng tiếp được. Không bao giờ chứa token.
+// Account metadata and the last verified active account. This file never stores credentials.
 #ifndef AGY_STORE_H
 #define AGY_STORE_H
 #include "base.h"
@@ -16,7 +14,7 @@
 #define EMAIL_CAP 256
 #define NOTE_CAP 128
 
-typedef enum Plan { PLAN_PRO, PLAN_ULTRA } Plan;
+typedef enum Plan { PLAN_PRO, PLAN_ULTRA, PLAN_UNKNOWN } Plan;
 
 typedef struct Account {
     WCHAR id[ID_CAP];

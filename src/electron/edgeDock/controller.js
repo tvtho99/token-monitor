@@ -2,6 +2,7 @@
 
 const os = require('node:os');
 const path = require('node:path');
+const { fileURLToPath } = require('node:url');
 const { themePaletteKey, themePalette } = require('../renderer/themePresets');
 const { CARD_MOVE_MS, CARD_SPRING, advanceCardFrame } = require('../cardSpring');
 const { createCardMotionDriver } = require('../cardMotion');
@@ -353,6 +354,18 @@ function createEdgeDockController(deps) {
 
   function surfaceFor(sender) {
     return SURFACES.find((surface) => alive(windows[surface]) && windows[surface].webContents === sender) || null;
+  }
+
+  function allowsAgySwitcher(event) {
+    const cell = cells[bubbleCell];
+    if (platform !== 'win32' || !running || drag || !bubbleVisible || !visibleTargets.bubble
+      || cell?.kind !== 'provider' || cell.provider !== 'antigravity' || surfaceFor(event.sender) !== 'bubble'
+      || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
+    try {
+      return path.relative(path.join(rendererDir, 'edgeDock', 'index.html'), fileURLToPath(event.senderFrame.url)) === '';
+    } catch {
+      return false;
+    }
   }
 
   const cardVisibility = createCardWindowVisibility({ reducedMotion: prefersReducedMotion, setOpacity });
@@ -1161,8 +1174,10 @@ function createEdgeDockController(deps) {
     cancelBubbleMotion();
     const bubble = windows.bubble;
     const hadCell = bubbleCell !== null;
+    const agyCard = platform === 'win32' && cells[bubbleCell]?.provider === 'antigravity';
     bubbleCell = null;
     if (hadCell) render('rail');
+    if (agyCard) send('bubble', 'edgeDock:agySwitchDismissed');
     if (!alive(bubble) || !bubbleVisible) return;
     bubbleVisible = false;
     setVisible('bubble', false, FADE_OUT_MS);
@@ -1750,6 +1765,7 @@ function createEdgeDockController(deps) {
       const kind = ['rail', 'bubble'].find(key => windows[key]?.webContents === host);
       return kind ? { kind, visible: running && !drag && visibleTargets[kind] === true && (kind === 'rail' ? railVisible : bubbleVisible) } : null;
     },
+    allowsAgySwitcher,
     owns: (win) => Boolean(win) && (spendTooltip.owns(win) || SURFACES.some((surface) => windows[surface] === win)),
     stop
   };

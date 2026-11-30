@@ -35,6 +35,15 @@ contextBridge.exposeInMainWorld('tokenMonitorEdgeDock', {
   dismiss: () => ipcRenderer.send('edgeDock:dismiss'),
   toggleRateMode: () => ipcRenderer.send('edgeDock:toggleRateMode'),
   refreshLimits: () => ipcRenderer.invoke('edgeDock:refreshLimits'),
+  ...(typeof process !== 'undefined' && process.platform === 'win32' ? {
+    agySwitchStatus: () => ipcRenderer.invoke('edgeDock:agySwitchStatus'),
+    switchAgyAccount: (id, confirmationId) => ipcRenderer.invoke('edgeDock:switchAgyAccount', id, confirmationId),
+    onAgySwitchDismissed: (callback) => {
+      const listener = () => callback();
+      ipcRenderer.on('edgeDock:agySwitchDismissed', listener);
+      return () => ipcRenderer.removeListener('edgeDock:agySwitchDismissed', listener);
+    }
+  } : {}),
   peekPainted: (mode, shapeKey) => ipcRenderer.send('edgeDock:peekPainted', { mode, shapeKey }),
   // Switching the local Codex account runs through the same action as the widget; it
   // is the same call the Limits view's Switch button makes, and the main

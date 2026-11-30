@@ -1065,7 +1065,8 @@ function setAntigravityManagedAccountEnabled(...args) { return antigravityAccoun
 
 const { createAgySwitcher, runAgySwitcherHelper } = require('./providers/antigravity/agySwitcher');
 const runAgySwitcher = createAgySwitcher({
-  allowSender(event) {
+  allowSender(event, surface) {
+    if (surface === 'dock') return edgeDockController?.allowsAgySwitcher(event) === true;
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
       || !event.senderFrame || event.senderFrame !== event.sender.mainFrame) return false;
     try {
@@ -1075,6 +1076,7 @@ const runAgySwitcher = createAgySwitcher({
     }
   },
   storePath: () => path.join(app.getPath('userData'), 'agy-switcher-accounts.json'),
+  dockAccountLabel: label => settings?.maskLimitAccountEmails ? historyMaskEmail(label) : label,
   oauthEmails() {
     const service = antigravityAccountService();
     return service.antigravityAccountsForRenderer()
@@ -9383,7 +9385,15 @@ app.whenReady().then(() => {
       .catch((error) => ({ ok: false, error: error.message }));
   });
   ipcMain.handle('app:openUserData', () => shell.openPath(app.getPath('userData')));
-  if (process.platform === 'win32') ipcMain.handle('agy-switcher:run', runAgySwitcher);
+  if (process.platform === 'win32') {
+    ipcMain.handle('agy-switcher:run', (event, command, input) => runAgySwitcher(event, command, input));
+    ipcMain.handle('edgeDock:agySwitchStatus', event => runAgySwitcher(event, 'status', {}, 'dock'));
+    ipcMain.handle('edgeDock:switchAgyAccount', async (event, id, confirmationId) => {
+      const result = await runAgySwitcher(event, 'switch', { id, confirmationId }, 'dock');
+      if (result.ok || ['metadataAfterSwitch', 'switchFailed'].includes(result.code)) sendAntigravityAccountsPush();
+      return result;
+    });
+  }
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());
   ipcMain.handle('workbuddy:addAccount', (_event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm)));

@@ -1,7 +1,7 @@
 
 # Windows AGY account switcher
 
-The C core and its tests come from AGY Switcher revision `bca7758`. The fork uses its own metadata file and Windows Credential Manager namespace. The Import command reads the AGY Switcher store and copies eligible snapshots. AGY Switcher can be removed after the imported accounts have been verified in both Antigravity Desktop and agy.
+The C core and its tests come from AGY Switcher revision `bca7758`. The fork uses its own metadata file and Windows Credential Manager namespace. Sign in to each account in Antigravity Desktop or agy, then select Save current session in Token Monitor to acknowledge ownership and save the active session. Its email must match a configured Token Monitor OAuth account. New snapshots use the email for display and leave the plan unspecified.
 
 The executable speaks JSON on stdin/stdout. Snapshot bytes stay in native memory and Windows Credential Manager. The process guard checks agy and Antigravity executables at the standard per-user installation paths. Close those tools before switching, including any copies installed elsewhere.
 

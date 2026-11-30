@@ -15,10 +15,6 @@ typedef struct CommandResult {
     const char *code;
     ProcList blockers;
     bool rolled_back;
-    bool has_import_summary;
-    unsigned imported;
-    unsigned existing;
-    unsigned skipped;
 } CommandResult;
 
 static const char *error_code(Err err) {
@@ -64,10 +60,11 @@ static bool email_is_displayable(const WCHAR *email) {
     return separator && separator[1];
 }
 
-static bool oauth_contains(JsonVal oauth, const WCHAR *email) {
+static bool oauth_contains(const void *context, const WCHAR *email) {
+    const JsonVal *oauth = context;
     if (!email_is_displayable(email)) return false;
     JsonVal cursor = {0}, value;
-    while (json_next(oauth, &cursor, &value)) {
+    while (json_next(*oauth, &cursor, &value)) {
         WCHAR candidate[EMAIL_CAP];
         if (decode_text(value, candidate, (int)COUNT_OF(candidate)) && same_account(email, candidate)) return true;
     }
@@ -84,43 +81,6 @@ static HANDLE take_exclusive_name(const WCHAR *name, bool *occupied) {
         lock = NULL;
     }
     return lock;
-}
-
-static bool legacy_store_path(WCHAR path[MAX_PATH]) {
-    DWORD length = GetEnvironmentVariableW(L"APPDATA", path, MAX_PATH);
-    return length > 0 && length < MAX_PATH &&
-        w_cat(path, MAX_PATH, L"\\dev.agyswitcher.app\\accounts.json");
-}
-
-static const char *import_accounts(const SwitchEnv *env, Store *store, JsonVal oauth, CommandResult *result) {
-    WCHAR path[MAX_PATH];
-    if (!legacy_store_path(path) || GetFileAttributesW(path) == INVALID_FILE_ATTRIBUTES) return "importUnavailable";
-    Store *source = mem_alloc(sizeof(*source));
-    if (!source) return "io";
-
-    Err opened = store_open(source, path);
-    if (opened != ERR_OK) {
-        mem_free(source);
-        return error_code(opened);
-    }
-
-    WinEnv source_vault = {.vault_prefix = CRED_VAULT_PREFIX};
-    SwitchEnv legacy = {0};
-    cred_env_init(&legacy, &source_vault);
-    result->has_import_summary = true;
-    for (int i = 0; i < source->state.count; i++) {
-        const Account *row = &source->state.accounts[i];
-        if (!oauth_contains(oauth, row->email)) {
-            result->skipped++;
-            continue;
-        }
-        Err err = switch_import_snapshot(env, store, &legacy, row);
-        if (err == ERR_OK) result->imported++;
-        else if (err == ERR_DUPLICATE) result->existing++;
-        else result->skipped++;
-    }
-    mem_free(source);
-    return NULL;
 }
 
 static bool parse_pid(JsonVal value, u32 *out) {
@@ -170,7 +130,7 @@ static const char *switch_account(const SwitchEnv *env, Store *store, const Guar
                                   JsonVal oauth, JsonVal request, CommandResult *result) {
     const Account *account = store_get(store, id);
     if (!account) return "notFound";
-    if (!oauth_contains(oauth, account->email)) return "oauthRequired";
+    if (!oauth_contains(&oauth, account->email)) return "oauthRequired";
 
     JsonVal confirmed;
     if (json_get(request, "approvedBlockers", &confirmed)) {
@@ -213,23 +173,9 @@ static const char *set_quota(Store *store, const WCHAR *id, JsonVal request) {
 static const char *execute_command(const SwitchEnv *env, Store *store, const GuardRoots *roots, bool roots_ready,
                                    const WCHAR *command, JsonVal request, JsonVal oauth, CommandResult *result) {
     if (w_eq(command, L"status")) return NULL;
-    if (w_eq(command, L"import")) return import_accounts(env, store, oauth, result);
 
-    WCHAR label[LABEL_CAP];
     if (w_eq(command, L"capture")) {
-        WCHAR email[EMAIL_CAP], plan[8];
-        JsonVal confirmed;
-        bool owned = false;
-        if (!text_field(request, "email", email, EMAIL_CAP) || !text_field(request, "label", label, LABEL_CAP) ||
-            !text_field(request, "plan", plan, (int)COUNT_OF(plan)) ||
-            !json_get(request, "ownershipConfirmed", &confirmed) || !json_bool(confirmed, &owned)) return "invalid";
-        if (!owned) return "ownershipRequired";
-        if (!oauth_contains(oauth, email)) return "oauthRequired";
-        Plan tier;
-        if (w_eq(plan, L"pro")) tier = PLAN_PRO;
-        else if (w_eq(plan, L"ultra")) tier = PLAN_ULTRA;
-        else return "invalid";
-        return error_code(switch_capture_expected(env, store, label, tier, owned, email, NULL));
+        return error_code(switch_capture_current(env, store, oauth_contains, &oauth, NULL));
     }
 
     WCHAR id[ID_CAP];
@@ -237,6 +183,7 @@ static const char *execute_command(const SwitchEnv *env, Store *store, const Gua
         return "invalid";
     }
     if (w_eq(command, L"rename")) {
+        WCHAR label[LABEL_CAP];
         if (!text_field(request, "label", label, LABEL_CAP)) return "invalid";
         return error_code(store_set_label(store, id, label));
     }
@@ -261,7 +208,7 @@ static const char *run_request(JsonVal request, Store *store, LiveInfo *live, Co
     if (!own_lock) return "io";
 
     HANDLE legacy_lock = NULL;
-    if (w_eq(command, L"switch") || w_eq(command, L"import")) {
+    if (w_eq(command, L"switch")) {
         legacy_lock = take_exclusive_name(LEGACY_MUTEX, &occupied);
         if (!legacy_lock) {
             CloseHandle(own_lock);
@@ -328,7 +275,7 @@ static void write_error_json(Out *out, const CommandResult *result) {
     OUT_LIT(out, "}\n");
 }
 
-static void write_success_json(Out *out, const Store *store, const LiveInfo *live, const CommandResult *result) {
+static void write_success_json(Out *out, const Store *store, const LiveInfo *live) {
     OUT_LIT(out, "{\"ok\":true,\"accounts\":[");
     for (int i = 0; i < store->state.count; i++) {
         const Account *row = &store->state.accounts[i];
@@ -340,7 +287,8 @@ static void write_success_json(Out *out, const Store *store, const LiveInfo *liv
         OUT_LIT(out, ",\"label\":");
         out_json_string(out, row->label);
         if (row->plan == PLAN_ULTRA) OUT_LIT(out, ",\"plan\":\"ultra\"");
-        else OUT_LIT(out, ",\"plan\":\"pro\"");
+        else if (row->plan == PLAN_PRO) OUT_LIT(out, ",\"plan\":\"pro\"");
+        else OUT_LIT(out, ",\"plan\":null");
         OUT_LIT(out, ",\"resetAt\":");
         out_nullable_text(out, row->exhausted ? row->reset_at : L"");
         OUT_LIT(out, ",\"lastUsedAt\":");
@@ -349,15 +297,6 @@ static void write_success_json(Out *out, const Store *store, const LiveInfo *liv
     }
     OUT_LIT(out, "],\"liveEmail\":");
     out_nullable_text(out, email_is_displayable(live->email) ? live->email : L"");
-    if (result->has_import_summary) {
-        OUT_LIT(out, ",\"importSummary\":{\"imported\":");
-        out_number(out, result->imported);
-        OUT_LIT(out, ",\"existing\":");
-        out_number(out, result->existing);
-        OUT_LIT(out, ",\"skipped\":");
-        out_number(out, result->skipped);
-        OUT_LIT(out, "}");
-    }
     OUT_LIT(out, "}\n");
 }
 
@@ -406,7 +345,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, WCHAR *arg, int show) 
     mem_free(request);
     if (out.buf) {
         if (result.code) write_error_json(&out, &result);
-        else write_success_json(&out, store, &live, &result);
+        else write_success_json(&out, store, &live);
     }
     mem_free(store);
 

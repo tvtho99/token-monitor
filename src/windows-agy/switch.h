@@ -55,12 +55,10 @@ Err identity_email(const Secret *secret, WCHAR *email, size_t cap);
 // So email: bỏ khoảng trắng hai đầu, không phân biệt hoa thường ASCII.
 bool same_account(const WCHAR *a, const WCHAR *b);
 
-// Lưu login hiện tại thành tài khoản mới; email tự đọc từ blob.
-Err switch_capture(const SwitchEnv *env, Store *store, const WCHAR *label, Plan plan, bool ownership_confirmed,
-                   Account *out);
-Err switch_capture_expected(const SwitchEnv *env, Store *store, const WCHAR *label, Plan plan,
-                            bool ownership_confirmed, const WCHAR *email, Account *out);
-Err switch_import_snapshot(const SwitchEnv *dst, Store *store, const SwitchEnv *source, const Account *account);
+// The OAuth check and the saved snapshot use the same live credential read.
+typedef bool (*CaptureEmailAllowed)(const void *context, const WCHAR *email);
+Err switch_capture_current(const SwitchEnv *env, Store *store, CaptureEmailAllowed email_allowed,
+                           const void *email_context, Account *out);
 Err switch_read_live(const SwitchEnv *env, const Store *store, LiveInfo *live);
 Err switch_check_target(const SwitchEnv *env, const Store *store, const WCHAR *target_id);
 // Xác định tài khoản active theo email của login hiện tại (không so cả blob vì access token đổi mỗi giờ).

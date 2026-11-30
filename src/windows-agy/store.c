@@ -72,6 +72,7 @@ static bool parse_account(JsonVal obj, Account *a) {
     if (!read_string(obj, "plan", plan, (int)COUNT_OF(plan), true, false)) return false;
     if (w_eq(plan, L"ultra")) a->plan = PLAN_ULTRA;
     else if (w_eq(plan, L"pro")) a->plan = PLAN_PRO;
+    else if (w_eq(plan, L"unknown")) a->plan = PLAN_UNKNOWN;
     else return false;
     if (!json_get(obj, "ownershipConfirmed", &v) || !json_bool(v, &a->ownership_confirmed)) return false;
     if (!json_get(obj, "manualStatus", &manual) || json_type(manual) != JSON_OBJECT) return false;
@@ -145,7 +146,8 @@ static void serialize(const AppState *state, Out *o) {
         OUT_LIT(o, ",\n      \"email\": ");
         out_json_string(o, a->email);
         if (a->plan == PLAN_ULTRA) OUT_LIT(o, ",\n      \"plan\": \"ultra\"");
-        else OUT_LIT(o, ",\n      \"plan\": \"pro\"");
+        else if (a->plan == PLAN_PRO) OUT_LIT(o, ",\n      \"plan\": \"pro\"");
+        else OUT_LIT(o, ",\n      \"plan\": \"unknown\"");
         if (a->ownership_confirmed) OUT_LIT(o, ",\n      \"ownershipConfirmed\": true");
         else OUT_LIT(o, ",\n      \"ownershipConfirmed\": false");
         if (a->exhausted) OUT_LIT(o, ",\n      \"manualStatus\": {\n        \"state\": \"exhausted\"");
@@ -173,7 +175,7 @@ static void serialize(const AppState *state, Out *o) {
     OUT_LIT(o, "\n}\n");
 }
 
-// ponytail: chỉ tạo một cấp thư mục cha (đủ cho %APPDATA%\dev.agyswitcher.app).
+// shortcut: creates only the immediate parent directory, extend if nested metadata paths are supported.
 static void create_parent_dir(const WCHAR *path) {
     WCHAR dir[MAX_PATH];
     if (!w_copy(dir, MAX_PATH, path)) return;

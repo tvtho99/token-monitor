@@ -94,59 +94,25 @@ static Err save_snapshot(const SwitchEnv *env, Store *store, Account *account, c
     return err;
 }
 
-Err switch_capture_expected(const SwitchEnv *env, Store *store, const WCHAR *label, Plan plan,
-                            bool ownership_confirmed, const WCHAR *email, Account *out) {
-    if (!ownership_confirmed) return ERR_OWNERSHIP;
-
+Err switch_capture_current(const SwitchEnv *env, Store *store, CaptureEmailAllowed email_allowed,
+                           const void *email_context, Account *out) {
     Account account = {0};
-    if (!w_copy(account.label, LABEL_CAP, label)) return ERR_INVALID;
-    w_trim(account.label);
-    if (!account.label[0]) return ERR_INVALID;
-
     Secret live = {0};
     bool found = false;
     Err err = env->read_live(env->ctx, &live, &found);
     if (err == ERR_OK && !found) err = ERR_NOT_FOUND;
     if (err == ERR_OK) err = snapshot_email(&live, account.email);
-    if (err == ERR_OK && email && !same_account(email, account.email)) err = ERR_OAUTH_REQUIRED;
+    if (err == ERR_OK && !email_allowed(email_context, account.email)) err = ERR_OAUTH_REQUIRED;
     if (err == ERR_OK) {
-        if (email) w_copy(account.email, EMAIL_CAP, email);
-        account.plan = plan;
+        // Keep the exact live identity even when it is too long to serve as a display label.
+        if (w_len(account.email) < LABEL_CAP) w_copy(account.label, LABEL_CAP, account.email);
+        account.plan = PLAN_UNKNOWN;
         account.ownership_confirmed = true;
         now_iso(account.created_at);
         err = save_snapshot(env, store, &account, &live);
     }
     mem_wipe(&live, sizeof(live));
     if (err == ERR_OK && out) *out = account;
-    return err;
-}
-
-Err switch_capture(const SwitchEnv *env, Store *store, const WCHAR *label, Plan plan, bool ownership_confirmed,
-                   Account *out) {
-    return switch_capture_expected(env, store, label, plan, ownership_confirmed, NULL, out);
-}
-
-Err switch_import_snapshot(const SwitchEnv *dst, Store *store, const SwitchEnv *source, const Account *account) {
-    if (!account || !account->ownership_confirmed) return ERR_OWNERSHIP;
-    if (find_by_email(store, account->email)) return ERR_DUPLICATE;
-
-    Secret snapshot = {0};
-    bool found = false;
-    Err err = source->vault_get(source->ctx, account->id, &snapshot, &found);
-    if (err == ERR_OK && !found) err = ERR_NOT_FOUND;
-    WCHAR email[EMAIL_CAP];
-    if (err == ERR_OK &&
-        (snapshot_email(&snapshot, email) != ERR_OK || !same_account(email, account->email))) {
-        err = ERR_BAD_CREDENTIAL;
-    }
-    if (err == ERR_OK) {
-        Account copy = *account;
-        w_trim(copy.email);
-        w_trim(copy.label);
-        if (!copy.label[0]) w_copy(copy.label, LABEL_CAP, copy.email);
-        err = save_snapshot(dst, store, &copy, &snapshot);
-    }
-    mem_wipe(&snapshot, sizeof(snapshot));
     return err;
 }
 
