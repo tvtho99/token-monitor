@@ -79,7 +79,7 @@ const maskSupport = new Map();
 
 const agySwitcher = surface === 'bubble' && bridge.agySwitchStatus && bridge.switchAgyAccount
   ? window.TokenMonitorEdgeDockAgySwitcher.create({
-    document, t, readStatus: () => bridge.agySwitchStatus(),
+    document, t, sameAccount: accountIdentityApi.sameAccount, readStatus: () => bridge.agySwitchStatus(),
     switchAccount: (id, confirmationId) => bridge.switchAgyAccount(id, confirmationId),
     requestRender: () => renderBubble(state.payload)
   })
@@ -559,6 +559,7 @@ function createCardWindowsView(cell = () => state.payload?.cell, forecast = () =
     limitWindowText: limitWindowTextApi.limitWindowText,
     accountIdentity: accountIdentityApi,
     accountControl: codexAccountControl,
+    accountAction: agySwitcher?.renderAccountAction,
     codexAccounts,
     // Probed off the stylesheet the dock borrows, so the card can never disagree
     // with the page about which providers have a mark.
@@ -1780,6 +1781,11 @@ function providerCard(cell, view = limitWindowsView) {
     accountSummaries.set(account.record, account);
     records.push(account.record);
   }
+  if (cell.provider === 'antigravity') {
+    agySwitcher?.addMissingAccounts(records, cell.hiddenAccounts);
+    const feedback = agySwitcher?.renderFeedback();
+    if (feedback) card.append(feedback);
+  }
   cardForecast = cell.forecast || null;
 
   // The card is the Limits page's provider row: one row for a single account,
@@ -1790,7 +1796,7 @@ function providerCard(cell, view = limitWindowsView) {
   // per-provider choices the page makes are the view's own policy now, so this
   // caller passes the provider and nothing else.
   const accounts = el('div', 'edge-dock-accounts');
-  if (records.length > 1) {
+  if (records.length > 1 || (records.length === 1 && agySwitcher?.matchAccount(records[0]))) {
     accounts.append(view.renderLimitProviderGroup(cell.provider, label, records, color));
   } else if (records.length === 1) {
     accounts.append(view.renderLimitProviderSolo(cell.provider, label, records[0], color));
@@ -2255,8 +2261,6 @@ function renderBubble(payload) {
     return;
   }
   let card = cell.kind === 'stat' ? statCard(cell) : cell.kind === 'plugin' ? pluginCard(cell) : providerCard(cell);
-  const accountSwitcher = cell.kind === 'provider' && cell.provider === 'antigravity' ? agySwitcher?.render() : null;
-  if (accountSwitcher) card.prepend(accountSwitcher);
   card.dataset.cellId = cell.id;
   card.dataset.reveal = String(payload.reveal);
   card.style.transform = contentTransform;
@@ -2325,8 +2329,8 @@ function render(payload) {
   if (!payload || payload.surface !== surface) return;
   state.payload = payload;
   agySwitcher?.setVisit(payload.cell?.kind === 'provider' && payload.cell.provider === 'antigravity'
-    ? JSON.stringify([payload.cell.id, payload.reveal])
-    : null);
+    ? JSON.stringify([payload.cell.id, payload.reveal, payload.appearance?.maskLimitAccountEmails === true])
+    : null, payload.placed?.cellId === payload.cell?.id);
   applyAppearance(payload);
   notchRenderer?.applyAppearance(payload);
   if (surface === 'notch') notchRenderer.applyMotion(payload.motion);

@@ -31,7 +31,11 @@ async function smoke() {
 
   const payload = { surface: 'bubble', side: 'right', platform: 'win32', reveal: 1, zoom: 1, cardWidth: 280, maxCardHeight: 360,
     appearance: { locale: 'en', theme: 'obsidian', reduceMotion: 'on' },
-    cell: { kind: 'provider', id: 'limit:antigravity', provider: 'antigravity', accounts: [], sessions: [], showSessions: false } };
+    cell: { kind: 'provider', id: 'limit:antigravity', provider: 'antigravity', accounts: [
+      { record: { provider: 'antigravity', accountKey: 'key-alpha', accountName: 'Alpha', status: 'ok', windows: [] } },
+      { record: { provider: 'antigravity', accountKey: 'key-beta', accountName: 'Beta', status: 'ok', windows: [] } },
+      { record: { provider: 'antigravity', accountKey: 'local-only', accountName: 'Local only', status: 'ok', windows: [] } }
+    ], hiddenAccounts: ['key-hidden'], sessions: [], showSessions: false } };
   const push = () => webContents.send('edgeDock:render', payload);
   const heights = [];
   ipcMain.on('edgeDock:ready', push);
@@ -44,12 +48,19 @@ async function smoke() {
 
   let statusReads = 0;
   let active = 'alpha';
+  let gammaId = null;
   const switches = [];
   const status = () => ({ ok: true, accounts: [
-    { id: 'alpha', label: 'Alpha', active: active === 'alpha' },
-    { id: 'beta', label: 'Beta', active: active === 'beta' }
+    { accountKey: 'key-alpha', id: 'alpha', accountDisplayName: 'Alpha', active: active === 'alpha' },
+    { accountKey: 'key-beta', id: 'beta', accountDisplayName: 'Beta', active: active === 'beta' },
+    { accountKey: 'key-gamma', id: gammaId, accountDisplayName: payload.appearance.maskLimitAccountEmails ? 'G***' : 'Gamma', active: false },
+    { accountKey: 'key-hidden', id: null, accountDisplayName: 'Hidden', active: false }
   ] });
-  ipcMain.handle('edgeDock:agySwitchStatus', () => { statusReads++; return status(); });
+  ipcMain.handle('edgeDock:agySwitchStatus', () => {
+    assert.equal(payload.placed?.cellId, payload.cell.id, 'read status after the card has been placed');
+    statusReads++;
+    return status();
+  });
   ipcMain.handle('edgeDock:switchAgyAccount', (_event, id, confirmationId) => {
     switches.push([id, confirmationId]);
     if (!confirmationId) return { ok: false, code: 'blocked', blockers: [{ pid: 42, name: 'agy.exe' }], confirmationId: 'permit' };
@@ -75,13 +86,16 @@ async function smoke() {
     await js(expression + '.click()');
   }
 
-  await waitFor(find(action('toggle')) + '?.checkVisibility()', 'switcher on a card without quota records');
-  const collapsedHeight = payload.placed.height;
-  assert.equal(statusReads, 0);
-  await click(action('toggle'));
-  await waitFor(find(action('switch', 'beta')) + '?.checkVisibility()', 'account options');
-  await waitFor('state.payload.placed?.height > ' + collapsedHeight, 'expanded card height');
-  assert.match(await js(find('.edge-dock-agy-current') + '.parentElement.textContent'), /Alpha/);
+  await waitFor(find(action('switch', 'beta')) + '?.checkVisibility()', 'Switch on the Beta account panel');
+  const row = selector => find(selector) + '?.closest(".limit-account-row")';
+  assert.match(await js(row(action('switch', 'beta')) + '.textContent'), /Beta.*Switch/);
+  assert.match(await js(row('.edge-dock-agy-current') + '.textContent'), /Alpha.*In use by AGY/);
+  assert.match(await js(row('.edge-dock-agy-not-saved') + '.textContent'), /Gamma.*Not saved/);
+  assert.equal(await js(row('.edge-dock-agy-not-saved') + '.querySelector("button") === null'), true);
+  assert.equal(await js(find(action('toggle')) + ' === null'), true);
+  assert.deepEqual(await js(`Array.from(document.querySelectorAll('.edge-dock-content .limit-account-row'), row => row.textContent)`).then(rows =>
+    rows.map(text => text.match(/Alpha|Beta|Local only|Gamma|Hidden/)?.[0])), ['Alpha', 'Beta', 'Local only', 'Gamma']);
+  assert.equal(statusReads, 1);
   await click(action('switch', 'beta'));
   await waitFor(find(action('confirm')) + '?.checkVisibility()', 'process confirmation');
   assert.match(await js(find('.edge-dock-agy-blockers') + '.textContent'), /agy\.exe/);
@@ -89,26 +103,39 @@ async function smoke() {
   await click(action('cancel'));
   assert.deepEqual(switches, [['beta', undefined]]);
   assert.equal(active, 'alpha');
+  assert.equal(await js('document.activeElement === ' + find(action('switch', 'beta'))), true);
 
   await click(action('switch', 'beta'));
   await click(action('confirm'));
   await waitFor(find(action('switch', 'alpha')) + '?.checkVisibility()', 'changed active account');
-  assert.match(await js(find('.edge-dock-agy-current') + '.parentElement.textContent'), /Beta/);
+  assert.match(await js(row('.edge-dock-agy-current') + '.textContent'), /Beta.*In use by AGY/);
   assert.deepEqual(switches, [['beta', undefined], ['beta', undefined], ['beta', 'permit']]);
   assert.equal(statusReads, 1);
 
   webContents.send('edgeDock:agySwitchDismissed');
+  gammaId = 'gamma';
   payload.reveal++;
   push();
-  await waitFor(find(action('toggle')) + '?.getAttribute("aria-expanded") === "false"', 'collapsed switcher when reopened');
+  await waitFor(find(action('switch', 'gamma')) + '?.checkVisibility()', 'newly saved session on the reopened card');
+  assert.equal(await js(find('.edge-dock-agy-not-saved') + ' === null'), true);
+  await click(action('switch', 'alpha'));
+  await click(action('confirm'));
+  await waitFor(find(action('switch', 'beta')) + '?.checkVisibility()', 'switched back to Alpha');
+  assert.deepEqual(switches.slice(-2), [['alpha', undefined], ['alpha', 'permit']]);
+  assert.equal(statusReads, 2);
+  payload.appearance.maskLimitAccountEmails = true;
+  push();
+  await waitFor(row(action('switch', 'gamma')) + '?.textContent.includes("G***")', 'masked name on the open card');
+  assert.equal(await js(row(action('switch', 'gamma')) + '.textContent.includes("Gamma")'), false);
+
   const prior = payload.cell;
   payload.cell = { ...prior, id: 'limit:claude', provider: 'claude' };
   push();
   await waitFor(find('.edge-dock-card') + '?.dataset.cellId === "limit:claude"', 'a different provider card');
-  assert.equal(await js(find(action('toggle')) + ' === null'), true);
+  assert.equal(await js(find('[data-agy-action]') + ' === null'), true);
   assert.deepEqual(messages, [], 'unexpected renderer errors');
   dock.destroy();
-  console.log('PASS Edge Dock AGY switch without quota records, cancel/confirm, active marker, measured size, and reopen');
+  console.log('PASS Edge Dock AGY per-account switching, missing quota, Not saved, cancel/confirm, active marker, and reopen');
 }
 
 const deadline = setTimeout(() => { console.error('Edge Dock AGY smoke deadline'); app.exit(1); }, 30_000);

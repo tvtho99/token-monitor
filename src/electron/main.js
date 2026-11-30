@@ -53,7 +53,7 @@ const { historyRowKey } = require('./limits/historyIdentity');
 const { createLimitsHistoryController } = require('./limits/historyController');
 const { LIMIT_PROVIDER_CATALOG: historyProviderCatalog } = require('../shared/limits/providers');
 const { isLimitWindowHidden: historyWindowHidden } = require('../shared/limits/usageItems');
-const { maskEmailAddress: historyMaskEmail } = require('./renderer/accountIdentity');
+const { maskEmailAddress: historyMaskEmail, accountTitleLabel } = require('./renderer/accountIdentity');
 const { vendorColors: historyVendorColors } = require('../shared/vendorPresentation');
 const {
   createDesktopHubFetch,
@@ -1076,12 +1076,13 @@ const runAgySwitcher = createAgySwitcher({
     }
   },
   storePath: () => path.join(app.getPath('userData'), 'agy-switcher-accounts.json'),
-  dockAccountLabel: label => settings?.maskLimitAccountEmails ? historyMaskEmail(label) : label,
-  oauthEmails() {
+  dockAccountLabel: (account, peers, index) => accountTitleLabel(account, peers, {
+    maskEmail: settings?.maskLimitAccountEmails === true, index
+  }),
+  oauthAccounts() {
     const service = antigravityAccountService();
     return service.antigravityAccountsForRenderer()
-      .filter(account => service.readAntigravityCredential(account.id)?.refreshToken)
-      .map(account => account.accountEmail);
+      .filter(account => service.readAntigravityCredential(account.id)?.refreshToken);
   },
   runHelper(request) {
     const helperDirectory = app.isPackaged

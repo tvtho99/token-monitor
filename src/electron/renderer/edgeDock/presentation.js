@@ -671,6 +671,7 @@
       credits: headlineCredits,
       accountCount: accounts.length,
       accounts: projected.slice(0, MAX_BUBBLE_ACCOUNTS).map((account) => account.summary),
+      ...(id === 'antigravity' && hidden.size ? { hiddenAccounts: [...hidden] } : {}),
       // Every account the provider has, hidden and non-reporting ones included.
       // Hiding an account is a choice about what this card draws, and so is the
       // rail's own "only accounts that report something" rule, while a

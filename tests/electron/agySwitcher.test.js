@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createAgySwitcher } = require('../../src/electron/providers/antigravity/agySwitcher');
+const { accountKey } = require('../../src/shared/providers/antigravity/oauth');
 
 const mainFrame = {};
 const sender = { mainFrame };
@@ -15,7 +16,7 @@ const blockers = [{ pid: 42, name: 'agy.exe', startedAt: '0123456789abcdef' }];
 function setup(runHelper, extra = {}) {
   return createAgySwitcher({
     platform: 'win32', allowSender: allowed, storePath: () => 'private-store/accounts.json',
-    oauthEmails: () => ['a@example.test'], runHelper, ...extra
+    oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'a@example.test' }], runHelper, ...extra
   });
 }
 
@@ -38,7 +39,7 @@ test('one-click capture sends only host-owned inputs and returns allowlisted acc
     });
     return { ...success, token: 'ignored', accounts: [{ ...fresh, credential: 'ignored' }] };
   });
-  const noOAuth = setup(() => assert.fail('must not start capture without a local OAuth account'), { oauthEmails: () => [] });
+  const noOAuth = setup(() => assert.fail('must not start capture without a local OAuth account'), { oauthAccounts: () => [] });
   assert.deepEqual(await noOAuth(event, 'capture'), { ok: false, code: 'oauthRequired' });
   assert.deepEqual(await run(event, 'capture', {
     email: 'untrusted@example.test', label: 'untrusted', plan: 'ultra', ownershipConfirmed: false,
@@ -52,7 +53,7 @@ test('switch confirmation is bound to the requesting frame and account, single u
   const run = setup(async (input) => {
     calls.push(input);
     return input.approvedBlockers ? success : { ok: false, code: 'blocked', blockers };
-  }, { oauthEmails: () => emails });
+  }, { oauthAccounts: () => emails.map(accountEmail => ({ accountEmail })) });
   const blocked = await run(event, 'switch', { id: 'save-a', approvedBlockers: blockers });
   assert.equal(blocked.code, 'blocked');
   assert.deepEqual(blocked.blockers, [{ pid: 42, name: 'agy.exe' }]);
@@ -90,15 +91,24 @@ test('the Dock gets only linked switch targets and cannot manage saved sessions'
     return { ...success, accounts: [...accounts, linked, unlinked] };
   }, {
     allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
-    oauthEmails: () => ['a@example.test', 'b@example.test'],
-    dockAccountLabel: label => label.includes('@') ? 'Masked' : label
+    oauthAccounts: () => [
+      { accountKey: 'key-a', accountEmail: 'A@EXAMPLE.TEST' },
+      { accountKey: accountKey('b@example.test'), accountEmail: 'b@example.test' },
+      { accountKey: accountKey('d@example.test'), accountEmail: 'd@example.test' }
+    ],
+    dockAccountLabel: () => 'Masked'
+
   });
   assert.deepEqual(await run(event, 'import'), { ok: false, code: 'invalid' });
   assert.deepEqual(await run(dockEvent, 'remove', { id: 'save-a' }, 'dock'), { ok: false, code: 'forbidden' });
   assert.deepEqual(await run(event, 'status', {}, 'dock'), { ok: false, code: 'forbidden' });
   assert.deepEqual(await run(dockEvent, 'status', {}, 'dock'), {
     ok: true,
-    accounts: [{ id: 'save-a', label: 'Account A', active: true }, { id: 'save-b', label: 'Masked', active: false }]
+    accounts: [
+      { accountKey: 'key-a', accountKeyAliases: [accountKey('a@example.test')], accountDisplayName: 'Masked', id: 'save-a', active: true },
+      { accountKey: accountKey('b@example.test'), accountDisplayName: 'Masked', id: 'save-b', active: false },
+      { accountKey: accountKey('d@example.test'), accountDisplayName: 'Masked', id: null, active: false }
+    ]
   });
   assert.deepEqual(calls, ['status']);
 });

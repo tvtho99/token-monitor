@@ -2,11 +2,12 @@
 
 const assert = require('node:assert/strict');
 const test = require('node:test');
+const { sameAccount } = require('../../src/electron/renderer/accountIdentity');
 const { translate } = require('../../src/electron/renderer/i18n');
 const { create } = require('../../src/electron/renderer/edgeDock/agySwitcher');
 
-const alpha = { id: 'oauth-alpha', label: 'Alpha', active: true };
-const beta = { id: 'oauth-beta', label: 'Beta', active: false };
+const alpha = { accountKey: 'key-alpha', id: 'save-alpha', accountDisplayName: 'Alpha', active: true };
+const beta = { accountKey: 'key-beta', id: 'save-beta', accountDisplayName: 'Beta', active: false };
 const status = { ok: true, accounts: [alpha, beta] };
 const t = (key, values) => translate('en', key, values);
 
@@ -31,35 +32,52 @@ function fixture({ statusReply = () => status, switchReply = () => status } = {}
   const controller = create({
     document,
     t,
+    sameAccount,
     readStatus: () => { statusCalls.push(true); return statusReply(); },
     switchAccount: (...args) => { switches.push(args); return switchReply(...args); },
-    requestRender: () => { tree = controller.render(); }
+    requestRender: render
   });
   let tree;
-  const visit = key => { controller.setVisit(key); tree = controller.render(); };
+  function render() {
+    const records = [];
+    controller.addMissingAccounts(records);
+    const accounts = records.map(record => {
+      const row = document.createElement('section');
+      row.append({ children: [], dataset: {}, textContent: record.accountDisplayName });
+      const control = controller.renderAccountAction(record, record.accountDisplayName);
+      if (control) row.append(control);
+      return row;
+    });
+    tree = document.createElement('div');
+    tree.append(controller.renderFeedback(), ...accounts);
+  }
+  async function visit(key, placed = true) {
+    controller.setVisit(key, placed);
+    render();
+  }
   return { statusCalls, switches, action, text, visit, document };
 }
 
-test('reads only when opened and offers switch only for inactive accounts', async () => {
+test('reads once after placement and offers Switch on the inactive saved account', async () => {
   const view = fixture();
-  view.visit('antigravity:1');
+  await view.visit('antigravity:1', false);
   assert.deepEqual(view.statusCalls, []);
-  assert.equal(view.action('toggle').attributes['aria-expanded'], 'false');
-  await view.action('toggle').click();
+  await view.visit('antigravity:1');
   assert.equal(view.statusCalls.length, 1);
-  assert.equal(view.action('toggle').attributes['aria-expanded'], 'true');
+  assert.equal(view.action('toggle'), undefined);
   assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
   assert.equal(view.action('switch', alpha.id), undefined);
-  assert.equal(view.action('switch', beta.id).attributes['aria-label'], t('settings.agy.rowAction', { action: t('settings.agy.switch'), name: beta.label }));
-  view.visit('antigravity:1');
+  assert.equal(view.action('switch', beta.id).attributes['aria-label'],
+    t('settings.agy.rowAction', { action: t('settings.agy.switch'), name: beta.accountDisplayName }));
+  await view.visit('antigravity:1');
   assert.equal(view.statusCalls.length, 1);
 });
 
-test('offers save guidance when linked sessions are unavailable', async () => {
-  const view = fixture({ statusReply: () => ({ ok: true, accounts: [] }) });
-  view.visit('antigravity:1');
-  await view.action('toggle').click();
-  assert.ok(view.text().includes(t('settings.agy.missingSnapshot')));
+test('a linked account without a saved native session has a label and no switch action', async () => {
+  const unsaved = { ...alpha, id: null, active: false };
+  const view = fixture({ statusReply: () => ({ ok: true, accounts: [unsaved] }) });
+  await view.visit('antigravity:1');
+  assert.ok(view.text().includes('Alpha ' + t('settings.agy.notSaved')));
   assert.equal(view.action('switch'), undefined);
 });
 
@@ -70,8 +88,7 @@ test('blocker confirmation defaults to Cancel and resubmits the issued confirmat
       ? { ok: true, accounts: [{ ...alpha, active: false }, { ...beta, active: true }] }
       : { ok: false, code: 'blocked', blockers: [{ name: 'agy.exe', pid: 12 }], confirmationId: 'permit' }
   });
-  view.visit('antigravity:1');
-  await view.action('toggle').click();
+  await view.visit('antigravity:1');
   await view.action('switch', beta.id).click();
   assert.ok(view.text().includes(t('settings.agy.blockDescription')));
   assert.ok(view.text().includes(t('settings.agy.process', { name: 'agy.exe', pid: 12 })));
@@ -93,14 +110,12 @@ test('blocker confirmation defaults to Cancel and resubmits the issued confirmat
 test('ignores completions from a hidden card or an older cell visit', async () => {
   let finish;
   const view = fixture({ switchReply: () => new Promise(resolve => { finish = resolve; }) });
-  view.visit('antigravity:1');
-  await view.action('toggle').click();
+  await view.visit('antigravity:1');
   const pending = view.action('switch', beta.id).click();
-  view.visit(null);
-  assert.equal(view.action('toggle'), undefined);
-  view.visit('antigravity:2');
-  view.visit('antigravity-group:2');
-  await view.action('toggle').click();
+  await view.visit(null);
+  assert.equal(view.action('switch'), undefined);
+  await view.visit('antigravity:2', false);
+  await view.visit('antigravity-group:2');
   finish({ ok: false, code: 'blocked', blockers: [{ name: 'agy.exe', pid: 12 }], confirmationId: 'old' });
   await pending;
   assert.equal(view.action('confirm'), undefined);
@@ -115,8 +130,7 @@ test('refreshes the active marker after a switch may have changed the live sessi
   ]) {
     let reads = 0;
     const view = fixture({ statusReply: () => reads++ === 0 ? status : refreshed, switchReply: () => error });
-    view.visit('antigravity:1');
-    await view.action('toggle').click();
+    await view.visit('antigravity:1');
     await view.action('switch', beta.id).click();
     assert.equal(reads, 2);
     assert.ok(view.text().includes(t('settings.agy.' + expectedNotice)));

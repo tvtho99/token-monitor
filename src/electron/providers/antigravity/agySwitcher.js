@@ -3,6 +3,7 @@
 const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
+const { accountKey } = require('../../../shared/providers/antigravity/oauth');
 
 const ID = /^(?!__backup__$)[a-z0-9_-]{1,64}$/;
 const COMMANDS = new Set(['status', 'capture', 'rename', 'remove', 'setQuota', 'switch']);
@@ -45,7 +46,7 @@ function failure(code) {
   return { ok: false, code };
 }
 
-function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthEmails, runHelper, dockAccountLabel = value => value, now = Date.now }) {
+function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthAccounts, runHelper, dockAccountLabel = account => account.accountEmail, now = Date.now }) {
   let busy = false;
   let confirmation;
 
@@ -86,7 +87,12 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
     busy = true;
     try {
       request.storePath = storePath();
-      request.oauthEmails = [...new Set(oauthEmails().map(normalizedEmail).filter(Boolean))];
+      const linked = new Map();
+      for (const account of oauthAccounts()) {
+        const email = normalizedEmail(account.accountEmail);
+        if (email) linked.set(email, account);
+      }
+      request.oauthEmails = [...linked.keys()];
       if (command === 'capture' && !request.oauthEmails.length) return failure('oauthRequired');
 
       const result = await runHelper(request);
@@ -95,14 +101,21 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
         const accounts = result.accounts.map(accountForRenderer);
         const liveEmail = normalizedEmail(result.liveEmail) || null;
         if (!dock) return { ok: true, accounts, liveEmail };
+        const saved = new Map(accounts.filter(account => ID.test(account.id)).map(account => [account.email, account.id]));
+        const peers = [...linked.values()];
         return {
           ok: true,
-          accounts: accounts.filter(account => ID.test(account.id) && request.oauthEmails.includes(account.email))
-            .map(account => ({
-              id: account.id,
-              label: dockAccountLabel(account.label || account.email),
-              active: account.email === liveEmail
-            }))
+          accounts: [...linked].map(([email, account], index) => {
+            const canonicalKey = accountKey(email);
+            const id = saved.get(email) || null;
+            return {
+              accountKey: account.accountKey || canonicalKey,
+              ...(account.accountKey && account.accountKey !== canonicalKey ? { accountKeyAliases: [canonicalKey] } : {}),
+              accountDisplayName: dockAccountLabel(account, peers, index),
+              id,
+              active: id !== null && email === liveEmail
+            };
+          })
         };
       }
       if (result?.ok !== false || !NATIVE_ERRORS.has(result.code)) return failure('unavailable');
