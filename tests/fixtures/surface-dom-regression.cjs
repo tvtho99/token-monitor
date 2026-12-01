@@ -162,12 +162,16 @@
     const active = document.querySelector('.notch-active-list'), recent = document.querySelector('.notch-recent-list');
     assert(active.scrollHeight > active.clientHeight && recent.scrollHeight > recent.clientHeight, 'both session lists really overflow');
     active.scrollTop = 100; recent.scrollTop = 75;
+    // Chromium can round scroll offsets to fractional CSS pixels at the panel zoom.
+    const activeScroll = active.scrollTop, recentScroll = recent.scrollTop;
+    assert(activeScroll > 0 && recentScroll > 0, 'both session lists moved before closing');
     document.querySelector('.notch-tab[data-page="home"]').click(); await settle();
     next.expanded = false; render(next); await settle();
     next.expanded = true; render(next); await settle();
     assert(!active.isConnected && !recent.isConnected, 'reopen retires the hidden Sessions tree');
     document.querySelector('.notch-tab[data-page="sessions"]').click(); await settle();
-    assert(document.querySelector('.notch-active-list').scrollTop === 100 && document.querySelector('.notch-recent-list').scrollTop === 75, 'retired session lists regain saved scroll after mounting');
+    assert(document.querySelector('.notch-active-list').scrollTop === activeScroll
+      && document.querySelector('.notch-recent-list').scrollTop === recentScroll, 'retired session lists regain saved scroll after mounting');
   }
   if (surface === 'notch') {
     next.cells.push({ id: 'stat:month', available: true, totalTokens: 200, clients: [], models: [] });
