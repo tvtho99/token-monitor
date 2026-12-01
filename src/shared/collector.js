@@ -4,7 +4,8 @@ const { spawn } = require('node:child_process');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { createHash } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
+const { setTimeout: delay } = require('node:timers/promises');
 const { customPricingPath, tokscaleConfigDir } = require('./tokscaleConfig');
 const { catalogRevision, createPricingCatalogRefresher } = require('./pricingCatalog');
 const { senpiWatchSources } = require('./providers/senpi/paths');
@@ -1519,9 +1520,9 @@ async function collectUsageOnce(options) {
     throwIfAborted(options.signal);
     throwIfAborted(options.signal);
     if (anchorUsed) {
-      // Anchored tick (watch-triggered): every tokscale period scan costs the
-      // same full load + filter, so scan only --today and update the broader
-      // windows exactly via applyPeriodDelta — one spawn instead of three.
+      // Anchored ticks ask for Today only and update broader windows exactly
+      // via applyPeriodDelta. A full tick can also use one spawn with --window,
+      // but it processes the older usage again to rebuild the anchor.
       const scanClients = targetRequested ? targetClientsCsv : normalizedClients;
       let freshPartitions = Object.create(null);
       let useTargetedPartitions = targetRequested;
@@ -1769,8 +1770,8 @@ async function collectUsageOnce(options) {
   // that only exists inside WSL still reports as active.
   //
   // Three WSL refresh modes:
-  // 1. refreshWsl (interval anchored tick): scan WSL fresh — the 5-minute interval
-  //    is too long to let WSL go stale, but re-scanning tokscale is avoided.
+  // 1. refreshWsl (interval or manual anchored tick): scan WSL fresh without
+  //    rescanning the broader Windows usage periods.
   // 2. wslAnchor (watch anchored tick): reuse the frozen snapshot — WSL is heavy
   //    and watch ticks fire every few seconds.
   // 3. !anchorUsed (full scan): scan WSL as part of the complete rescan.
@@ -2488,6 +2489,9 @@ function startCollector(options) {
   let idleWaiters = [];
   let tickPending = false;
   let pendingForceHistory = false;
+  let pendingRefreshTodayHistory = false;
+  let pendingAllowHistoryReconciliation = false;
+  let pendingRefreshWsl = false;
   let pendingRolloverHistoryRetry = false;
   let pendingForceSelfSync = null;
   let pendingSourceSelfSync = null;
@@ -2738,7 +2742,10 @@ function startCollector(options) {
   // valid for today and configFingerprint matches, only --today is scanned
   // and month/allTime are derived via applyPeriodDelta.
   const anchorPath = path.join(sharedDataDir(), 'collector-anchor.json');
-  if (options.anchorPersistenceEnabled !== false) {
+  let pendingAnchorWrite;
+  let anchorWrites;
+  function restoreAnchor() {
+    if (options.anchorPersistenceEnabled === false) return;
     try {
       const saved = readJson(anchorPath, null);
       const trust = collectorAnchorTrust(saved, {
@@ -2784,12 +2791,38 @@ function startCollector(options) {
     } catch (_) {}
   }
 
-  function persistAnchor(tickPricingRevision, tickSourceRevision) {
+  async function drainAnchorWrites() {
+    while (pendingAnchorWrite !== undefined) {
+      const contents = pendingAnchorWrite;
+      pendingAnchorWrite = undefined;
+      const tempPath = `${anchorPath}.${process.pid}.${randomUUID()}.tmp`;
+      try {
+        await fs.promises.mkdir(path.dirname(anchorPath), { recursive: true });
+        await fs.promises.writeFile(tempPath, contents, { flag: 'wx', mode: 0o600, flush: true });
+        // Windows can temporarily deny replacement while another process reads the file.
+        for (const retryDelay of [25, 50, 100, 0]) {
+          try {
+            await fs.promises.rename(tempPath, anchorPath);
+            break;
+          } catch (error) {
+            if (!retryDelay || (error.code !== 'EPERM' && error.code !== 'EBUSY')) throw error;
+            await delay(retryDelay);
+          }
+        }
+      } catch (error) {
+        // The previous anchor remains readable if a write or replacement fails.
+        if (error.code !== 'EEXIST') await fs.promises.unlink(tempPath).catch(() => {});
+      }
+    }
+    anchorWrites = undefined;
+  }
+
+  function queueAnchorWrite(tickPricingRevision, tickSourceRevision) {
     if (options.anchorPersistenceEnabled === false) return;
     try {
-      // Bind the baseline to the scanned inputs, even if another account appears before the write.
-      fs.mkdirSync(path.dirname(anchorPath), { recursive: true });
-      fs.writeFileSync(anchorPath, JSON.stringify({
+      // Snapshot this tick's baseline before later ticks can mutate it. While
+      // a write is in flight, only the latest pending snapshot is retained.
+      pendingAnchorWrite = JSON.stringify({
         dateKey: anchor.dateKey,
         calendarKey: anchor.calendarKey,
         sessionIdentityVersion: anchor.sessionIdentityVersion,
@@ -2812,7 +2845,8 @@ function startCollector(options) {
         ...(anchor.dailySessionPastDays ? { dailySessionPastDays: anchor.dailySessionPastDays } : {}),
         configFingerprint: configFingerprint(clients, allTimeSince, options.projectsEnabled, options.customScanPaths, tickPricingRevision, sourceOptions, tickSourceRevision),
         fullScanAt: new Date(lastFullScanAt).toISOString()
-      }));
+      });
+      anchorWrites ||= drainAnchorWrites();
     } catch (_) {}
   }
 
@@ -2895,7 +2929,10 @@ function startCollector(options) {
       || ampHistoryChanged || visibilityRevision !== publishedCodexVisibilityRevision) historyBaseline = null;
     const historyNeedsReconciliation = !historyBaseline || lastHistoryFailureCode
       || collectedAt.getTime() - historyBaseline.reconciledAt >= FULL_HISTORY_INTERVAL_MS;
-    let includeHistory = (forceHistory || historyNeedsReconciliation) && shouldIncludeHistory(
+    // Leave scheduled reconciliation due when a manual refresh has a usable baseline.
+    const explicitTodayHistory = tickOptions.todayOnly && tickOptions.refreshTodayHistory
+      && !tickOptions.allowHistoryReconciliation && historyBaseline;
+    let includeHistory = (forceHistory || (historyNeedsReconciliation && !explicitTodayHistory)) && shouldIncludeHistory(
       collectedAt.getTime(),
       lastHistoryAt,
       historyIntervalMs,
@@ -2933,7 +2970,7 @@ function startCollector(options) {
       }
       const baseline = historyBaseline;
       const refreshTodayHistory = !includeHistory && baseline
-        && shouldIncludeHistory(collectedAt.getTime(), lastTodayHistoryAt, historyIntervalMs, false, historyEnabled);
+        && shouldIncludeHistory(collectedAt.getTime(), lastTodayHistoryAt, historyIntervalMs, tickOptions.refreshTodayHistory === true, historyEnabled);
       if (refreshTodayHistory) lastTodayHistoryAt = collectedAt.getTime();
       let captured = null;
       let nextHistoryBaseline = null;
@@ -3094,6 +3131,7 @@ function startCollector(options) {
       for (const [client, entry] of Object.entries(summary.clientHealth?.clients || {})) {
         if (entry.data?.lastActivityDay) activityDaysAnchor[client] = entry.data.lastActivityDay;
       }
+      let anchorChanged = false;
       if (!anchored && captured) {
         const cursorSnapshotKey = snapshotUsageKey(tickCursorSnapshot);
         anchor = {
@@ -3117,7 +3155,7 @@ function startCollector(options) {
         wslAnchor = captured.wslBundle;
         wslStatusAnchor = captured.wslStatus || null;
         lastFullScanAt = Date.now();
-        persistAnchor(tickPricingRevision, tickSourceRevision);
+        anchorChanged = true;
       } else if (anchored && captured) {
         const identitiesUpgraded = anchor.sessionIdentityVersion !== captured.sessionIdentityVersion;
         if (identitiesUpgraded) {
@@ -3196,14 +3234,18 @@ function startCollector(options) {
           wslAnchor = captured.wslBundle;
           wslStatusAnchor = captured.wslStatus || null;
         }
-        if (titlesChanged || projectsChanged || sourcesChanged || identitiesUpgraded || revokedLinks.length || changedLinks.length) {
-          persistAnchor(tickPricingRevision, tickSourceRevision);
-        }
+        anchorChanged = titlesChanged || projectsChanged || sourcesChanged || identitiesUpgraded
+          || revokedLinks.length > 0 || changedLinks.length > 0;
       }
       // A publication failure must leave reconciliation due at the normal
       // History interval, even when the graph itself succeeded.
       if (includeHistory) historyBaseline = null;
-      const transformedSummary = await onUpdate?.(summary, reason);
+      let transformedSummary;
+      try {
+        transformedSummary = await onUpdate?.(summary, reason);
+      } finally {
+        if (anchorChanged) queueAnchorWrite(tickPricingRevision, tickSourceRevision);
+      }
       if (includeHistory) {
         // Only restore the old baseline when publication kept the old History.
         const reconciled = nextHistoryBaseline || (summary.history ? null : baseline);
@@ -3318,12 +3360,7 @@ function startCollector(options) {
     if (activityUpdate) await activityUpdate;
     if (stopped || runtimeSignal.aborted) return false;
     if (startBarrier) {
-      const barrier = startBarrier;
-      try {
-        await barrier;
-      } finally {
-        if (startBarrier === barrier) startBarrier = null;
-      }
+      await startBarrier;
       if (stopped || runtimeSignal.aborted) return false;
     }
     if (trackedClients.has('amp') && options.awaitInitialAmpSync && !initialCollectionComplete) {
@@ -3385,9 +3422,16 @@ function startCollector(options) {
       ? tickOptions.activityRevision
       : activityRevision;
     const effectiveTickOptions = { ...tickOptions, activityRevision: tickActivityRevision };
+    // Capture the per-pass History result before draining any later ticks.
+    const response = (result) => tickOptions.reportHistoryOutcome && result
+      ? { ok: true, historyFailed: result.historyFailed }
+      : Boolean(result);
     if (tickInFlight) {
       tickPending = true;
       pendingForceHistory = pendingForceHistory || Boolean(tickOptions.forceHistory);
+      pendingRefreshTodayHistory ||= tickOptions.refreshTodayHistory === true;
+      pendingAllowHistoryReconciliation ||= tickOptions.refreshTodayHistory !== true;
+      pendingRefreshWsl ||= tickOptions.refreshWsl === true;
       pendingRolloverHistoryRetry = pendingRolloverHistoryRetry
         || Boolean(tickOptions.rolloverHistoryRetry);
       pendingForceSelfSync = mergeSelfSyncSelection(pendingForceSelfSync, tickOptions.forceSelfSync);
@@ -3399,7 +3443,7 @@ function startCollector(options) {
       pendingActivityRevision = pendingActivityRevision === null
         ? tickActivityRevision
         : Math.max(pendingActivityRevision, tickActivityRevision);
-      return new Promise((resolve) => pendingWaiters.push(resolve));
+      return new Promise((resolve) => pendingWaiters.push(result => resolve(response(result))));
     }
     tickInFlight = true;
     let inputReplayUsed = false;
@@ -3426,8 +3470,12 @@ function startCollector(options) {
         acknowledgedSourceSync: mergeSelfSyncSelection(effectiveTickOptions.acknowledgedSourceSync,
           sourceSyncQueue.acknowledge(cursorSource ? nonCursorSyncSelection(effectiveTickOptions.forceSelfSync) : effectiveTickOptions.forceSelfSync))
       });
+      const initialOutcome = initialResult === true ? { historyFailed: Boolean(lastHistoryFailureCode) } : false;
       while (tickPending && !stopped) {
         const forceHistory = pendingForceHistory;
+        const refreshTodayHistory = pendingRefreshTodayHistory;
+        const allowHistoryReconciliation = pendingAllowHistoryReconciliation;
+        const refreshWsl = pendingRefreshWsl;
         const rolloverHistoryRetry = pendingRolloverHistoryRetry;
         const forceSelfSync = pendingForceSelfSync;
         const sourceSelfSync = pendingSourceSelfSync;
@@ -3440,6 +3488,9 @@ function startCollector(options) {
         pendingWaiters = [];
         tickPending = false;
         pendingForceHistory = false;
+        pendingRefreshTodayHistory = false;
+        pendingAllowHistoryReconciliation = false;
+        pendingRefreshWsl = false;
         pendingRolloverHistoryRetry = false;
         pendingForceSelfSync = null;
         pendingSourceSelfSync = null;
@@ -3449,6 +3500,9 @@ function startCollector(options) {
         const acknowledgedSourceSync = sourceSyncQueue.acknowledge(cursorSource ? nonCursorSyncSelection(forceSelfSync) : forceSelfSync);
         const result = await performWithInputReplay('coalesced', {
           forceHistory,
+          refreshTodayHistory,
+          allowHistoryReconciliation,
+          refreshWsl,
           rolloverHistoryRetry,
           forceSelfSync,
           sourceSelfSync,
@@ -3457,9 +3511,9 @@ function startCollector(options) {
           targetClients,
           ...(activityRevision === null ? {} : { activityRevision })
         });
-        resolveWaiters(waiters, result === true);
+        resolveWaiters(waiters, result === true ? { historyFailed: Boolean(lastHistoryFailureCode) } : false);
       }
-      return initialResult === true;
+      return response(initialOutcome);
     } finally {
       tickInFlight = false;
       if (idleWaiters.length > 0) {
@@ -3886,17 +3940,14 @@ function startCollector(options) {
   }
 
   function whenIdle() {
-    // startCollector() calls loop() synchronously before returning this handle,
-    // so runTick's reaction to this same barrier is always registered first.
-    // It clears startBarrier before this continuation asks again; the regression
-    // test pins that startup ordering because reversing it would microtask-spin.
+    // The barrier starts the first interval tick before these waiters resume.
     if (startBarrier) return Promise.resolve(startBarrier).then(() => whenIdle());
-    // Same ordering as the barrier: the waiting tick resumes, and enters
-    // tickInFlight, before this continuation asks again.
+    // The waiting tick resumes and enters tickInFlight before this continuation asks again.
     if (cursorRestartRead) return cursorRestartRead.then(() => whenIdle());
     const usageIdle = !tickInFlight ? Promise.resolve() : new Promise((resolve) => idleWaiters.push(resolve));
     return usageIdle.then(() => activityUpdate).then(() => stopped
-      ? Promise.all([pricingRefresher?.whenIdle(), codexLocalSource?.whenIdle(), cursorSource?.whenIdle(), ampImport?.promise]) : undefined);
+      ? Promise.all([anchorWrites, pricingRefresher?.whenIdle(), codexLocalSource?.whenIdle(), cursorSource?.whenIdle(), ampImport?.promise])
+      : anchorWrites);
   }
 
   function getDiagnostics() {
@@ -3940,8 +3991,19 @@ function startCollector(options) {
     };
   }
 
+  if (!startBarrier) restoreAnchor();
   setupWatchers();
-  loop();
+  if (startBarrier) {
+    // The preceding in-process collector can still be replacing the file.
+    startBarrier = startBarrier.then(() => {
+      startBarrier = null;
+      if (stopped) return;
+      restoreAnchor();
+      loop();
+    });
+  } else {
+    loop();
+  }
   // Injected scans own their pricing in tests/embedders. Production downloads
   // run independently of usage ticks, never once per model or source event.
   if (!options.runTokscale || options.refreshPricingCatalog) {

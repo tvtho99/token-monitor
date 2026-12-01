@@ -510,8 +510,8 @@ function applyTranslations() {
 
 function applyAppearance(settings) {
   glassRenderingApi?.applyNativeMaterialClasses?.(nativeMaterialState);
-  const opacity = Math.min(100, Math.max(0, settings?.glassOpacity ?? 68)) / 100;
-  const depth = (glassRenderingApi?.usesNativeMaterial?.(nativeMaterialState) ? 32 : Math.min(100, Math.max(0, settings?.glassBlur ?? 32))) / 100;
+  const opacity = Math.min(100, Math.max(0, settings?.glassOpacity ?? 35)) / 100;
+  const depth = (glassRenderingApi?.usesNativeMaterial?.(nativeMaterialState) ? 32 : Math.min(100, Math.max(0, settings?.glassBlur ?? 0))) / 100;
   const root = document.documentElement.style;
   root.setProperty('--glass-alpha', opacity.toFixed(2));
   root.setProperty('--line-alpha', (0.1 + depth * 0.09).toFixed(3));
@@ -4739,7 +4739,7 @@ async function pullDashboardData({ manual = false } = {}) {
     try {
       if (typeof window.tokenMonitor.getStats !== 'function') return;
       stats = await window.tokenMonitor.getStats(manual
-        ? { force: true, forceHistory: true, forceSelfSync: true, feedback: true }
+        ? { force: true, feedback: true }
         : undefined);
       if (!stats) return;
       if (typeof applyIncomingStats === 'function') {
