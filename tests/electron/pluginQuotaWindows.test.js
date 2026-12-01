@@ -23,7 +23,7 @@ function render(windows, { showLimitUsed = false, native = false, details = fals
     motion: { remainingPercent: window => window.remainingPercent, displayPercent: value => value, windowKey: label => label },
     ...require('../../src/electron/renderer/limits/displayMode'),
     formatPercent: value => `${Math.round(value)}%`, formatLimitBoundary: window => window.boundaryKind === 'expiry' ? 'Expires 30d' : 'Reset 30d',
-    colorWithAlpha: value => value, applyBarScale: (node, value) => { node.scale = value; }, tagUsageItem: node => node,
+    quotaMeterColor: null, colorWithAlpha: value => value, applyBarScale: (node, value) => { node.scale = value; }, tagUsageItem: node => node,
     provider: normalizeReading({ status: 'ok', windows, notes }, 'plugin:fixture:quota')
   });
   if (details) {

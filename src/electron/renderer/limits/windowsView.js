@@ -108,6 +108,7 @@
       limitFillPercent,
       limitModeSuffix,
       optionalFiniteNumber,
+      quotaMeterColor = null,
       colorWithAlpha,
       applyBarScale,
       creditsAmount,
@@ -599,12 +600,12 @@
     const safePercent = Math.max(0, Math.min(100, Number(percent) || 0));
     const meter = document.createElement('div');
     meter.className = 'limit-meter';
-    meter.style.background = colorWithAlpha(color, 0.16);
+    meter.style.backgroundColor = colorWithAlpha(color, 0.16);
     meter.style.setProperty('--mark-glow-color', colorWithAlpha(color, 0.55));
     const fill = document.createElement('div');
     fill.className = 'limit-meter-fill';
     applyBarScale(fill, safePercent / 100);
-    fill.style.background = color;
+    fill.style.backgroundColor = color;
     fill.style.opacity = tone;
     meter.append(fill);
     return meter;
@@ -642,7 +643,8 @@
       value.dataset.limitMotionSuffix = limitModeSuffix(showUsed);
     }
     text.append(name, value);
-    const meter = limitMeterNode(color, fillPercent, tone);
+    const meterColor = quotaMeterColor?.(color, motionRemaining) ?? color;
+    const meter = limitMeterNode(meterColor, fillPercent, tone);
     const reset = document.createElement('div');
     reset.className = 'limit-reset';
     const resetText = window?.resetsAt

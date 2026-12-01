@@ -1,4 +1,4 @@
-/* global state, surface, render, document, requestAnimationFrame, WheelEvent */
+/* global state, surface, render, document, getComputedStyle, requestAnimationFrame, WheelEvent */
 'use strict';
 (async () => {
   const assert = (ok, message) => { if (!ok) throw new Error(message); };
@@ -43,6 +43,25 @@
     const publishQuota = (remaining, resetsAt) => {
       Object.assign(quota, { remainingPercent: remaining, usedPercent: 100 - remaining, resetsAt }); render(payload);
     };
+    const quotaFill = account.querySelector('.limit-meter-fill');
+    const providerColor = getComputedStyle(quotaFill).backgroundColor;
+    const swatch = document.createElement('span');
+    document.body.append(swatch);
+    const themeColor = name => {
+      swatch.style.color = `var(--${name})`;
+      return getComputedStyle(swatch).color;
+    };
+    const warningColor = themeColor('orange'), criticalColor = themeColor('red');
+    swatch.remove();
+    for (const [remaining, color] of [[50, providerColor], [49, warningColor], [20, warningColor], [19, criticalColor], [0, criticalColor]]) {
+      publishQuota(remaining, quota.resetsAt); await settle();
+      assert(getComputedStyle(quotaFill).backgroundColor === color, `Dock quota colour at ${remaining}% remaining`);
+    }
+    payload.appearance.showLimitUsed = true;
+    publishQuota(12, quota.resetsAt); await settle();
+    assert(quotaFill.style.getPropertyValue('--bar-scale') === '0.88', 'Dock quota bar displays usage in used mode');
+    assert(getComputedStyle(quotaFill).backgroundColor === criticalColor, 'Dock quota colour still follows remaining in used mode');
+    payload.appearance.showLimitUsed = false;
     publishQuota(5, '2026-11-12T00:00:00Z'); await settle();
     const value = account.querySelector('[data-limit-motion-value]'), fill = account.querySelector('.limit-meter-fill');
     publishQuota(100, '2026-11-13T00:00:00Z'); await settle();

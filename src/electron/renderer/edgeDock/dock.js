@@ -439,6 +439,9 @@ function optionalFiniteNumber(value) {
 }
 
 function colorWithAlpha(color, alpha) {
+  if (typeof color === 'string' && color.startsWith('var(')) {
+    return `color-mix(in srgb, ${color} ${alpha * 100}%, transparent)`;
+  }
   const rgb = parseColor(color);
   return rgb ? `rgba(${rgb.join(', ')}, ${alpha})` : `rgba(183, 234, 212, ${alpha})`;
 }
@@ -550,6 +553,10 @@ function createCardWindowsView(cell = () => state.payload?.cell, forecast = () =
     limitFillPercent,
     limitModeSuffix,
     optionalFiniteNumber,
+    quotaMeterColor: (color, remaining) => {
+      if (surface !== 'bubble' || remaining === null || remaining >= 50) return color;
+      return remaining < 20 ? 'var(--red)' : 'var(--orange)';
+    },
     colorWithAlpha,
     applyBarScale,
     creditsAmount: balanceDisplay.creditsAmount,

@@ -22,7 +22,7 @@ test('Cursor quota rows display the period and retain their saved visibility ide
       motion: { remainingPercent: window => window.remainingPercent, displayPercent: value => value, windowKey: label => label },
       ...require('../../src/electron/renderer/limits/displayMode'),
       formatPercent: value => `${Math.round(value)}%`,
-      colorWithAlpha: value => value, applyBarScale() {}
+      quotaMeterColor: null, colorWithAlpha: value => value, applyBarScale() {}
     });
     vm.runInContext(['tagUsageItem', 'limitMeterNode', 'formatLimitWindowValue', 'limitWindowNode',
       'repairWindowPairs', 'renderProviderWindows'].map(extract).join('\n'), context);

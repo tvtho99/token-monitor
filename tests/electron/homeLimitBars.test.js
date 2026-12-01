@@ -382,7 +382,7 @@ test('Home quota readings share warning thresholds across layouts and vendor col
           }
           if (homeLimitDisplayMode === 'bars' && remainingPercent != null) {
             const meter = metric.children.find((child) => child.className === 'limit-meter');
-            assert.equal(meter.children[0].style.background, '#d97757', scenario);
+            assert.equal(meter.children[0].style.backgroundColor, '#d97757', scenario);
           }
         }
       }
@@ -582,7 +582,7 @@ test('Home highlights only low and critical remaining limits', () => {
   // The classic bars keep the shared Limits meter, which the edge dock uses too.
   const view = read('src/electron/renderer/limits/windowsView.js');
   assert.match(view, /function limitMeterNode\(color, percent, tone = 1\)/);
-  assert.match(view, /const meter = limitMeterNode\(color, fillPercent, tone\)/);
+  assert.match(view, /const meter = limitMeterNode\(/);
   assert.match(css, /\.home-limit-window\.is-low \.home-limit-track\s*\{[^}]*var\(--yellow\)/s);
   assert.match(css, /\.home-limit-value-low\s*\{[^}]*var\(--yellow\)/s);
   assert.match(css, /\.home-limit-value-critical\s*\{[^}]*color:\s*var\(--red\)/s);
