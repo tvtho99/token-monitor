@@ -15,24 +15,14 @@ function fixture(t, options = {}) {
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-shutdown-'));
   const dataFile = path.join(directory, 'devices.json');
   const hub = createHub({ port: 0, host: '127.0.0.1', dataFile, persistIntervalMs: 300000, ...options });
-  const sockets = [];
   t.after(async () => {
-    for (const socket of sockets) socket.destroy();
     hub.server.closeAllConnections();
     await hub.stop();
     fs.rmSync(directory, { recursive: true, force: true });
   });
   return {
     hub, dataFile,
-    read: () => JSON.parse(fs.readFileSync(dataFile, 'utf8')),
-    async connect() {
-      const connected = once(hub.server, 'connection');
-      const socket = net.connect({ host: '127.0.0.1', port: hub.server.address().port });
-      sockets.push(socket);
-      socket.on('error', () => {});
-      await Promise.all([once(socket, 'connect'), connected]);
-      return socket;
-    }
+    read: () => JSON.parse(fs.readFileSync(dataFile, 'utf8'))
   };
 }
 
@@ -156,32 +146,26 @@ test('concurrent stops share completion and force-close a stuck upload after the
 
 for (const endpoint of ['/api/stats/stream', '/api/ingest']) {
   test(`a request on an existing connection cannot enter ${endpoint} after stop begins`, async (t) => {
-    const { hub, connect, read } = fixture(t);
+    const { hub, read } = fixture(t);
     await hub.start();
     hub.ingest({ deviceId: 'accepted', today: { totalTokens: 42 } });
-    const socket = await connect();
-    let response = '';
-    socket.setEncoding('utf8');
-    socket.on('data', (chunk) => { response += chunk; });
-    const closed = once(socket, 'close');
-    const method = endpoint.endsWith('stream') ? 'GET' : 'POST';
-    const body = JSON.stringify({ deviceId: 'late-upload', today: { totalTokens: 100 } });
-    socket.write(`${method} ${endpoint} HTTP/1.1\r\nHost: localhost\r\nContent-Length: ${method === 'POST' ? Buffer.byteLength(body) : 0}\r\n`);
-    const stopped = hub.stop();
-    const requested = once(hub.server, 'request');
-    socket.write(`\r\n${method === 'POST' ? body : ''}`);
-    await requested;
+    let stopped;
+    // Wait until Node has a response pending so close() keeps the socket alive.
+    hub.server.prependOnceListener('request', () => { stopped = hub.stop(); });
+    const upload = endpoint === '/api/ingest' ? {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ deviceId: 'late-upload', today: { totalTokens: 100 } })
+    } : undefined;
     try {
-      // Wait for the response data without relying on a wall-clock sleep. The old
-      // SSE path stays open, so seeing its first frame also lets this test fail.
-      while (!response.includes('\r\n\r\n')) await once(socket, 'data');
-      assert.match(response, /^HTTP\/1\.1 503 /);
-      assert.doesNotMatch(response, /text\/event-stream/);
-      await Promise.all([closed, stopped]);
+      const response = await fetch(`http://127.0.0.1:${hub.server.address().port}${endpoint}`, upload);
+      assert.equal(response.status, 503);
+      assert.equal(response.headers.get('connection'), 'close');
+      assert.deepEqual(await response.json(), { error: 'hub_stopping' });
+      await stopped;
       assert.equal(read().devices.accepted.periods.today.totalTokens, 42);
       assert.equal(read().devices['late-upload'], undefined);
     } finally {
-      socket.destroy();
       hub.server.closeAllConnections();
       await stopped;
     }
