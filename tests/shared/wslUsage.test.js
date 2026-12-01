@@ -14,6 +14,9 @@ const {
   collectWslUsage
 } = require('../../src/shared/wslUsage');
 
+// A real read of a WSL fixture can trigger the Windows install prompt.
+const emptyDirectory = () => [];
+
 test('homeHasData returns the client ids whose markers are present', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const present = new Set([
@@ -24,7 +27,7 @@ test('homeHasData returns the client ids whose markers are present', () => {
     `${home}\\.zcode\\cli\\db`
   ]);
   const existsSync = (p) => present.has(p);
-  const ids = homeHasData(home, existsSync);
+  const ids = homeHasData(home, existsSync, emptyDirectory);
   assert.deepEqual([...ids].sort(), ['codex', 'goose', 'hermes', 'opencode', 'zcode']);
 });
 
@@ -89,27 +92,27 @@ test('native-only Copilot WSL home is discovered and its usage is collected', as
 test('homeHasData maps an alternate-root marker to its client id', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const present = new Set([`${home}\\.kimi-code\\sessions`]);
-  const ids = homeHasData(home, (p) => present.has(p));
+  const ids = homeHasData(home, (p) => present.has(p), emptyDirectory);
   assert.deepEqual([...ids], ['kimi']);
 });
 
 test('homeHasData detects Muse sessions in a WSL home', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const marker = `${home}\\.local\\share\\muse\\sessions`;
-  assert.deepEqual(homeHasData(home, (path) => path === marker), ['muse']);
+  assert.deepEqual(homeHasData(home, (path) => path === marker, emptyDirectory), ['muse']);
 });
 
 test('homeHasData detects fx sessions in a WSL home', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const marker = `${home}\\.fx\\sessions`;
-  assert.deepEqual(homeHasData(home, (path) => path === marker), ['fx']);
+  assert.deepEqual(homeHasData(home, (path) => path === marker, emptyDirectory), ['fx']);
 });
 
 test('homeHasData detects MiniMax Code runtime stores in a WSL home', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   for (const dir of ['.minimax', '.mavis']) {
     const marker = `${home}\\${dir}\\v2\\sessions`;
-    assert.deepEqual(homeHasData(home, (path) => path === marker), ['mcode']);
+    assert.deepEqual(homeHasData(home, (path) => path === marker, emptyDirectory), ['mcode']);
   }
 });
 
@@ -131,21 +134,21 @@ test('homeHasData attributes Kilo CLI and extension markers to one client', () =
     '.config\\Code\\User\\globalStorage\\kilocode.kilo-code\\tasks',
     '.vscode-server\\data\\User\\globalStorage\\kilocode.kilo-code\\tasks'
   ]) {
-    assert.deepEqual(homeHasData(home, (p) => p === `${home}\\${marker}`), ['kilo']);
+    assert.deepEqual(homeHasData(home, (p) => p === `${home}\\${marker}`, emptyDirectory), ['kilo']);
   }
 });
 
 test('homeHasData maps Proma agent sessions to proma', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const present = new Set([`${home}\\.proma\\agent-sessions`]);
-  const ids = homeHasData(home, (p) => present.has(p));
+  const ids = homeHasData(home, (p) => present.has(p), emptyDirectory);
   assert.deepEqual(ids, ['proma']);
 });
 
 test('homeHasData maps LM Studio server logs to lmstudio', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const present = new Set([`${home}\\.lmstudio\\server-logs`]);
-  assert.deepEqual(homeHasData(home, (p) => present.has(p)), ['lmstudio']);
+  assert.deepEqual(homeHasData(home, (p) => present.has(p), emptyDirectory), ['lmstudio']);
 });
 
 test('homeHasData maps VS Code Copilot workspace storage to copilot', () => {
@@ -156,14 +159,14 @@ test('homeHasData maps VS Code Copilot workspace storage to copilot', () => {
 });
 
 test('homeHasData returns empty array when no markers present', () => {
-  const ids = homeHasData('\\\\wsl$\\Ubuntu\\home\\u', () => false);
+  const ids = homeHasData('\\\\wsl$\\Ubuntu\\home\\u', () => false, emptyDirectory);
   assert.deepEqual(ids, []);
 });
 
 test('WSL marker discovery deliberately excludes Reasonix', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\u';
   const reasonixStats = `${home}\\.reasonix\\stats`;
-  assert.deepEqual(homeHasData(home, (p) => p === reasonixStats), []);
+  assert.deepEqual(homeHasData(home, (p) => p === reasonixStats, emptyDirectory), []);
 });
 
 test('isWslInstalled is false on non-win32 without calling exec', () => {
@@ -308,7 +311,7 @@ test('wslUsageHomes keeps a home whose only data is VS Code Copilot Chat', () =>
 test('homeHasData attributes a CLI-only Antigravity home to antigravity', () => {
   const home = '\\\\wsl$\\Ubuntu\\home\\alice';
   const existsSync = (p) => p === `${home}\\.gemini\\antigravity-cli\\conversations`;
-  assert.deepEqual(homeHasData(home, existsSync), ['antigravity']);
+  assert.deepEqual(homeHasData(home, existsSync, emptyDirectory), ['antigravity']);
 });
 
 // A home holding only an alternate-root client (Claude transcripts, Kimi Code,
