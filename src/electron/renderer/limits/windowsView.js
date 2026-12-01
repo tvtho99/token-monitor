@@ -146,7 +146,7 @@
       // refresh limits puts a button on each row's "Updated" line. `probes()` is
       // the limits runtime's probes in flight, so a refresh the user did not
       // start spins the row too. A surface without one draws no button.
-      accountAction = null,
+      renderAccountTitle = null,
       accountRefresh = null
     } = deps;
     const document = deps.document || globalThis.document;
@@ -1113,9 +1113,9 @@
     });
     // A named row hands the title through the control (which returns it unchanged
     // when there is nothing to switch); an unnamed row appends nothing.
-    if (control) name.append(control);
-    const action = accountAction?.(provider, options.accountLabel);
-    if (action) name.append(action);
+    const accountTitleNodes = renderAccountTitle?.(provider, title, options.accountLabel);
+    if (accountTitleNodes) name.append(...accountTitleNodes);
+    else if (control) name.append(control);
     titleBlock.append(name);
     // The multi-account group header has no quota of its own, and its accounts can
     // update at different times (different devices too), so it omits the meta line

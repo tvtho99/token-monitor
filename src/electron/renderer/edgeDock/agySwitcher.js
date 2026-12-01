@@ -36,14 +36,6 @@
     return node;
   }
 
-  function button(action, text, click) {
-    const node = el('button', 'edge-dock-agy-button', text);
-    node.type = 'button';
-    node.dataset.agyAction = action;
-    node.addEventListener('click', click);
-    return node;
-  }
-
   function focus(id) {
     document.getElementById(id)?.focus({ preventScroll: true });
   }
@@ -100,23 +92,38 @@
     }
   }
 
-  function renderAccountAction(record, label) {
+  function renderAccountTitle(record, title, label) {
     const account = matchAccount(record);
-    if (!account) return null;
-    if (!account.id) return el('span', 'edge-dock-agy-not-saved', tr('notSaved'));
+    if (!account || !title) return null;
+    if (!account.id) return [title, el('span', 'edge-dock-agy-not-saved', tr('notSaved'))];
     const id = 'edgeDockAgyAccount-' + account.id;
     if (account.active) {
-      const active = el('span', 'edge-dock-agy-current', tr('active'));
+      const active = el('span', 'edge-dock-agy-control limit-account-active-zone');
+      const hint = tr('active');
+      const badge = el('span', 'limit-live-badge', '\u2713');
+      const popover = el('span', 'limit-account-active-popover', hint);
       active.id = id;
-      active.tabIndex = -1;
-      return active;
+      active.tabIndex = 0;
+      active.setAttribute('role', 'group');
+      active.setAttribute('aria-label', `${label || account.accountDisplayName} · ${hint}`);
+      badge.setAttribute('aria-hidden', 'true');
+      popover.setAttribute('aria-hidden', 'true');
+      active.append(title, badge, popover);
+      return [active];
     }
-    const action = button('switch', tr('switchShort'), () => switchTo(account.id));
+    const zone = el('span', 'edge-dock-agy-control limit-account-switch-zone');
+    const popover = el('span', 'limit-account-switch-popover');
+    const action = el('button', 'limit-account-switch-button', tr('switchShort'));
+    action.type = 'button';
     action.id = id;
+    action.dataset.agyAction = 'switch';
     action.dataset.agyId = account.id;
     action.setAttribute('aria-label', tr('rowAction', { action: tr('switch'), name: label || account.accountDisplayName }));
     action.setAttribute('aria-disabled', String(Boolean(pending)));
-    return action;
+    action.addEventListener('click', () => switchTo(account.id));
+    popover.append(action);
+    zone.append(title, popover);
+    return [zone];
   }
 
   function renderFeedback() {
@@ -126,5 +133,5 @@
     return status;
   }
 
-  return { setVisit, matchAccount, addMissingAccounts, renderAccountAction, renderFeedback };
+  return { setVisit, matchAccount, addMissingAccounts, renderAccountTitle, renderFeedback };
 });

@@ -43,9 +43,10 @@ function fixture({ statusReply = () => status, switchReply = () => status } = {}
     controller.addMissingAccounts(records);
     const accounts = records.map(record => {
       const row = document.createElement('section');
-      row.append({ children: [], dataset: {}, textContent: record.accountDisplayName });
-      const control = controller.renderAccountAction(record, record.accountDisplayName);
-      if (control) row.append(control);
+      const title = document.createElement('span');
+      title.className = 'limit-name-title';
+      title.textContent = record.accountDisplayName;
+      row.append(...(controller.renderAccountTitle(record, title, record.accountDisplayName) || [title]));
       return row;
     });
     tree = document.createElement('div');
@@ -65,9 +66,18 @@ test('reads once after placement and offers Switch on the inactive saved account
   await view.visit('antigravity:1');
   assert.equal(view.statusCalls.length, 1);
   assert.equal(view.action('toggle'), undefined);
-  assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
+  const active = view.document.getElementById('edgeDockAgyAccount-' + alpha.id);
+  assert.match(active.className, /\blimit-account-active-zone\b/);
+  assert.equal(active.attributes['aria-label'], `Alpha · ${t('settings.agy.active')}`);
+  assert.deepEqual(active.children.map(node => [node.className, node.textContent]), [
+    ['limit-name-title', 'Alpha'],
+    ['limit-live-badge', '✓'],
+    ['limit-account-active-popover', t('settings.agy.active')]
+  ]);
   assert.equal(view.action('switch', alpha.id), undefined);
-  assert.equal(view.action('switch', beta.id).attributes['aria-label'],
+  const button = view.action('switch', beta.id);
+  assert.equal(button.className, 'limit-account-switch-button');
+  assert.equal(button.attributes['aria-label'],
     t('settings.agy.rowAction', { action: t('settings.agy.switch'), name: beta.accountDisplayName }));
   await view.visit('antigravity:1');
   assert.equal(view.statusCalls.length, 1);
@@ -93,7 +103,7 @@ test('native popup cancellation leaves the current account and restores the Swit
   await pending;
   assert.equal(view.action('switch', beta.id).attributes['aria-disabled'], 'false');
   assert.equal(view.document.activeElement, view.action('switch', beta.id));
-  assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
+  assert.ok(view.text().includes('Alpha ✓ ' + t('settings.agy.active')));
   assert.equal(view.text().includes(t('settings.agy.unexpected')), false);
 });
 
@@ -108,7 +118,7 @@ test('ignores completions from a hidden card or an older cell visit', async () =
   await view.visit('antigravity-group:2');
   finish({ ok: true, accounts: [{ ...alpha, active: false }, { ...beta, active: true }] });
   await pending;
-  assert.ok(view.text().includes('Alpha ' + t('settings.agy.active')));
+  assert.ok(view.text().includes('Alpha ✓ ' + t('settings.agy.active')));
   assert.equal(view.statusCalls.length, 2);
 });
 
@@ -124,7 +134,7 @@ test('refreshes the active marker after a switch may have changed the live sessi
     await view.action('switch', beta.id).click();
     assert.equal(reads, 2);
     assert.ok(view.text().includes(t('settings.agy.' + expectedNotice)));
-    assert.equal(view.text().includes('Alpha ' + t('settings.agy.active')), false);
-    assert.equal(view.text().includes('Beta ' + t('settings.agy.active')), refreshed.ok);
+    assert.equal(view.text().includes('Alpha ✓ ' + t('settings.agy.active')), false);
+    assert.equal(view.text().includes('Beta ✓ ' + t('settings.agy.active')), refreshed.ok);
   }
 });

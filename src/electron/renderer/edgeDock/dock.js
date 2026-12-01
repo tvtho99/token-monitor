@@ -563,8 +563,8 @@ function createCardWindowsView(cell = () => state.payload?.cell, forecast = () =
     limitWindowText: limitWindowTextApi.limitWindowText,
     accountIdentity: accountIdentityApi,
     accountControl: codexAccountControl,
-    accountAction: (record, label) => cell()?.provider === 'antigravity'
-      ? agySwitcher?.renderAccountAction(record, label)
+    renderAccountTitle: (record, title, label) => cell()?.provider === 'antigravity'
+      ? agySwitcher?.renderAccountTitle(record, title, label)
       : null,
     codexAccounts,
     // Probed off the stylesheet the dock borrows, so the card can never disagree
