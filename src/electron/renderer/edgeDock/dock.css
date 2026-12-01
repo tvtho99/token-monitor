@@ -457,29 +457,66 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
    live-rate card's status so the two stat cards' headers read alike. */
 .edge-dock-card-status { color: var(--muted); font-size: 10.5px; flex: 0 0 auto; }
 
-.edge-dock-agy-button {
+.edge-dock-root:not([data-agy-detail]) :is(.edge-dock-agy-button, .edge-dock-agy-current, .edge-dock-agy-not-saved, .edge-dock-agy-message) {
+  visibility: hidden;
+}
+.limit-title:has(> .limit-name > :is(.edge-dock-agy-button, .edge-dock-agy-current)) {
+  flex: 1;
+}
+.edge-dock-agy-button, .edge-dock-agy-current {
+  box-sizing: border-box;
+  display: inline-flex;
+  flex: 0 0 auto;
+  align-items: center;
+  justify-content: center;
+  max-inline-size: 65%;
+  margin-inline-start: auto;
   min-height: 24px;
-  padding: 3px 8px;
-  border: 0;
+  padding: 3px 9px;
+  border: 1px solid transparent;
   border-radius: 6px;
-  background: rgba(var(--overlay-rgb), 0.07);
-  color: var(--text);
   font: inherit;
   font-size: 11px;
-  text-align: start;
+  font-weight: 650;
+  text-align: center;
   white-space: normal;
   overflow-wrap: anywhere;
+}
+.edge-dock-agy-button {
+  background: rgba(var(--blue-rgb), 0.18);
+  border-color: color-mix(in srgb, var(--blue), var(--text) 50%);
+  color: var(--text);
   cursor: pointer;
 }
-.edge-dock-agy-button:hover:not([aria-disabled="true"]) { background: rgba(var(--overlay-rgb), 0.14); }
-.edge-dock-agy-button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
-.edge-dock-agy-button[aria-disabled="true"] { cursor: default; color: var(--muted); }
+.edge-dock-agy-button:hover:not([aria-disabled="true"]) {
+  background: rgba(var(--blue-rgb), 0.28);
+  border-color: var(--text);
+}
+.edge-dock-agy-button:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.edge-dock-agy-button[aria-disabled="true"] {
+  cursor: default;
+  color: var(--muted);
+  background: rgba(var(--overlay-rgb), 0.07);
+  border-color: var(--line);
+}
+.edge-dock-agy-current {
+  gap: 6px;
+  color: var(--success);
+  background: rgba(var(--success-rgb), 0.12);
+  border-color: rgba(var(--success-rgb), 0.32);
+  border-radius: 999px;
+}
+.edge-dock-agy-current::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: currentColor;
+}
 .edge-dock-agy-message:empty { display: none; }
 .edge-dock-agy-message { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.limit-name > .edge-dock-agy-button { flex: 0 0 auto; }
-.edge-dock-agy-current, .edge-dock-agy-not-saved { flex: 0 0 auto; font-size: 10px; }
-.edge-dock-agy-current { color: var(--success); }
-.edge-dock-agy-not-saved { color: var(--muted); }
+.edge-dock-agy-not-saved { flex: 0 0 auto; font-size: 10px; color: var(--muted); }
 
 .edge-dock-accounts {
   display: flex;

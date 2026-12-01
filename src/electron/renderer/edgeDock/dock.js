@@ -84,7 +84,10 @@ const agySwitcher = surface === 'bubble' && bridge.agySwitchStatus && bridge.swi
     requestRender: () => renderBubble(state.payload)
   })
   : null;
-if (agySwitcher) bridge.onAgySwitchDismissed?.(() => agySwitcher.setVisit(null));
+if (agySwitcher) bridge.onAgySwitchDismissed?.(() => {
+  root.removeAttribute('data-agy-detail');
+  agySwitcher.setVisit(null);
+});
 
 root.dataset.surface = surface;
 
@@ -559,7 +562,9 @@ function createCardWindowsView(cell = () => state.payload?.cell, forecast = () =
     limitWindowText: limitWindowTextApi.limitWindowText,
     accountIdentity: accountIdentityApi,
     accountControl: codexAccountControl,
-    accountAction: agySwitcher?.renderAccountAction,
+    accountAction: (record, label) => cell()?.provider === 'antigravity'
+      ? agySwitcher?.renderAccountAction(record, label)
+      : null,
     codexAccounts,
     // Probed off the stylesheet the dock borrows, so the card can never disagree
     // with the page about which providers have a mark.
@@ -1781,9 +1786,10 @@ function providerCard(cell, view = limitWindowsView) {
     accountSummaries.set(account.record, account);
     records.push(account.record);
   }
-  if (cell.provider === 'antigravity') {
-    agySwitcher?.addMissingAccounts(records, cell.hiddenAccounts);
-    const feedback = agySwitcher?.renderFeedback();
+  const agy = cell.provider === 'antigravity' ? agySwitcher : null;
+  if (agy) {
+    agy.addMissingAccounts(records, cell.hiddenAccounts);
+    const feedback = agy.renderFeedback();
     if (feedback) card.append(feedback);
   }
   cardForecast = cell.forecast || null;
@@ -1796,7 +1802,7 @@ function providerCard(cell, view = limitWindowsView) {
   // per-provider choices the page makes are the view's own policy now, so this
   // caller passes the provider and nothing else.
   const accounts = el('div', 'edge-dock-accounts');
-  if (records.length > 1 || (records.length === 1 && agySwitcher?.matchAccount(records[0]))) {
+  if (records.length > 1 || (records.length === 1 && agy?.matchAccount(records[0]))) {
     accounts.append(view.renderLimitProviderGroup(cell.provider, label, records, color));
   } else if (records.length === 1) {
     accounts.append(view.renderLimitProviderSolo(cell.provider, label, records[0], color));
@@ -2328,9 +2334,15 @@ const notchRenderer = surface === 'notch'
 function render(payload) {
   if (!payload || payload.surface !== surface) return;
   state.payload = payload;
-  agySwitcher?.setVisit(payload.cell?.kind === 'provider' && payload.cell.provider === 'antigravity'
-    ? JSON.stringify([payload.cell.id, payload.reveal, payload.appearance?.maskLimitAccountEmails === true])
-    : null, payload.placed?.cellId === payload.cell?.id);
+  if (agySwitcher) {
+    const cell = payload.cell;
+    const agyDetail = cell?.kind === 'provider' && cell.provider === 'antigravity';
+    // The outgoing card can still be visible while its replacement is measured or fades in.
+    root.toggleAttribute('data-agy-detail', agyDetail);
+    agySwitcher.setVisit(agyDetail
+      ? JSON.stringify([cell.id, payload.reveal, payload.appearance?.maskLimitAccountEmails === true])
+      : null, payload.placed?.cellId === cell?.id);
+  }
   applyAppearance(payload);
   notchRenderer?.applyAppearance(payload);
   if (surface === 'notch') notchRenderer.applyMotion(payload.motion);
