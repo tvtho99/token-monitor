@@ -46,9 +46,10 @@ function failure(code) {
   return { ok: false, code };
 }
 
-function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthAccounts, runHelper, confirmDockSwitch, dockAccountLabel = account => account.accountEmail, now = Date.now }) {
+function createAgySwitcher({ platform = process.platform, allowSender, storePath, oauthAccounts, runHelper, confirmDockSwitch, dockAccountLabel = account => account.accountEmail, now = Date.now, onLiveAccount = () => {} }) {
   let busy = false;
   let confirmation;
+  let backgroundRead;
 
   function currentLinks() {
     const linked = new Map();
@@ -59,12 +60,33 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
     return linked;
   }
 
-  return async function run(event, command, input = {}, surface = 'settings') {
+  async function runAndObserve(request) {
+    let result;
+    try {
+      result = await runHelper(request);
+    } catch (error) {
+      if (request.command === 'status' || request.command === 'switch') onLiveAccount(null);
+      throw error;
+    }
+    if (result?.ok === true && Array.isArray(result.accounts) && result.accounts.length <= 32) {
+      const accountEmail = normalizedEmail(result.liveEmail);
+      onLiveAccount(accountEmail ? { provider: 'antigravity', accountEmail, accountKey: accountKey(accountEmail) } : null);
+    } else if (request.command === 'status' || ['metadataAfterSwitch', 'switchFailed'].includes(result?.code)) {
+      onLiveAccount(null);
+    }
+    return result;
+  }
+
+  async function run(event, command, input = {}, surface = 'settings') {
     if (platform !== 'win32') return failure('unavailable');
     const dock = surface === 'dock';
     if (!allowSender(event, surface) || (dock && command !== 'status' && command !== 'switch')) return failure('forbidden');
     if (!COMMANDS.has(command) || !input || typeof input !== 'object' || Array.isArray(input)) return failure('invalid');
     if (dock && input.confirmationId !== undefined) return failure('invalid');
+    if (backgroundRead) {
+      await backgroundRead;
+      if (!allowSender(event, surface)) return failure('forbidden');
+    }
     if (busy) return failure('busy');
 
     const request = { command };
@@ -101,7 +123,7 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
       request.oauthEmails = [...linked.keys()];
       if (command === 'capture' && !request.oauthEmails.length) return failure('oauthRequired');
 
-      let result = await runHelper(request);
+      let result = await runAndObserve(request);
       if (dock && !allowSender(event, surface)) return failure('forbidden');
       if (dock && command === 'switch' && result?.ok === false && result.code === 'blocked') {
         const blockers = blockersFromNative(result.blockers);
@@ -110,7 +132,7 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
           // Native consent outlives a hover, but cannot authorize a replaced window or frame.
           if (!allowSender(event, surface, false)) return failure('forbidden');
           linked = currentLinks();
-          result = await runHelper({ ...request, oauthEmails: [...linked.keys()], approvedBlockers: blockers });
+          result = await runAndObserve({ ...request, oauthEmails: [...linked.keys()], approvedBlockers: blockers });
           if (!allowSender(event, surface, false)) return failure('forbidden');
         }
       }
@@ -154,7 +176,17 @@ function createAgySwitcher({ platform = process.platform, allowSender, storePath
     } finally {
       busy = false;
     }
+  }
+
+  // The rail has no IPC access to AGY. Share the helper with interactive commands
+  // so a background read cannot contend with a native switch.
+  run.readLiveAccount = () => {
+    if (platform !== 'win32' || busy) return;
+    return backgroundRead ||= runAndObserve({ command: 'status', storePath: storePath(), oauthEmails: [] })
+      .catch(() => {})
+      .finally(() => { backgroundRead = null; });
   };
+  return run;
 }
 
 function runAgySwitcherHelper(executable, request) {

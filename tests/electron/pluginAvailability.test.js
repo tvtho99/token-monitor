@@ -51,7 +51,7 @@ test('an obsolete failed icon delivery cannot delete a newer successfully cached
 test('production Dock projection removes disabled, missing and master-off views without changing saved items', () => {
   const plugin = { status: 'active', views: [{ ref, surfaces: ['edgeDock'] }] };
   const settings = { edgeDockItems: [{ type: 'plugin', ref }] }, before = JSON.stringify(settings);
-  const context = { settings, desktopQuotaStats: s => s, pluginRuntime: { manager: { list: () => { throw new Error('full catalog must not be described on stats push'); }, surfaceCatalog: surface => plugin.status === 'active' ? plugin.views.filter(view => view.surfaces.includes(surface)) : [] } }, buildEdgeDockCells,
+  const context = { settings, process: { platform: 'darwin' }, desktopQuotaStats: s => s, pluginRuntime: { manager: { list: () => { throw new Error('full catalog must not be described on stats push'); }, surfaceCatalog: surface => plugin.status === 'active' ? plugin.views.filter(view => view.surfaces.includes(surface)) : [] } }, buildEdgeDockCells,
     refreshEdgeDockDerivedPeriods() {}, refreshEdgeDockForecast() {}, syncCodexPresentationActiveAccount() {},
     edgeDockDerivedPeriods: {}, edgeDockForecastWanted: () => false, syncProvenanceActive: () => false,
     codexAccountsForRenderer: () => [], codexPresentationPendingAccountId: '', codexPresentationActiveAccountId: '',

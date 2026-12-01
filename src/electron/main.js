@@ -1064,7 +1064,17 @@ function removeAntigravityManagedAccount(...args) { return antigravityAccountSer
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
+let activeAgyAccount = null;
+let agyDockPollTimer = null;
 const runAgySwitcher = createAgySwitcher({
+  onLiveAccount(account) {
+    const managed = account && antigravityAccountsForRenderer().find(entry => entry.accountEmail === account.accountEmail);
+    const alias = managed?.accountKey && managed.accountKey !== account.accountKey ? managed.accountKey : '';
+    if (account?.accountKey === activeAgyAccount?.accountKey
+      && alias === (activeAgyAccount?.accountKeyAliases?.[0] || '')) return;
+    activeAgyAccount = alias ? { ...account, accountKeyAliases: [alias] } : account;
+    setImmediate(repaintDockSurfaces);
+  },
   allowSender(event, surface, visibleOnly) {
     if (surface === 'dock') return edgeDockController?.allowsAgySwitcher(event, visibleOnly) === true;
     if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents
@@ -6168,6 +6178,7 @@ function edgeDockCellsFor(visibleStats, items = settings?.edgeDockItems, options
     showCodexAdditionalLimits: settings?.showCodexAdditionalLimits,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
+    activeAgyAccount: process.platform === 'win32' ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
     limitProviderOrder: settings?.limitProviderOrder,
@@ -6183,6 +6194,18 @@ function updateEdgeDockCells(visibleStats) {
   if (notchController?.isRunning()) pushNotchCells(visibleStats);
 }
 
+function syncAgyDockPolling(enabled) {
+  if (process.platform !== 'win32') return;
+  if (!enabled) {
+    clearInterval(agyDockPollTimer);
+    agyDockPollTimer = null;
+    return;
+  }
+  if (agyDockPollTimer) return;
+  agyDockPollTimer = setInterval(runAgySwitcher.readLiveAccount, 15_000).unref();
+  void runAgySwitcher.readLiveAccount();
+}
+
 // Hand cells to the controller and arm the expiry timer from them. Split out from
 // the guard above because the settings path calls it before the controller is
 // running: `setCells` stores the list regardless, and `sync()` starts the windows
@@ -6190,6 +6213,7 @@ function updateEdgeDockCells(visibleStats) {
 function pushEdgeDockCells(cells) {
   edgeDockLastCells = cells;
   edgeDockController?.setCells(cells);
+  syncAgyDockPolling(cells.some(cell => cell.kind === 'provider' && cell.provider === 'antigravity'));
   scheduleSessionExpiry();
 }
 
@@ -6341,6 +6365,7 @@ function syncDockSurfaces(rendererSettings) {
   if (!settings || screenUiSuspended) return;
   syncNotch(rendererSettings);
   if (!canUseEdgeDock(settings)) {
+    syncAgyDockPolling(false);
     edgeDockController?.stop();
     edgeDockPeriodRead = null;
     scheduleEdgeDockPeriodRollover(null);
@@ -9764,6 +9789,7 @@ app.on('before-quit', () => {
   if (appUpdateBackgroundTimer) clearInterval(appUpdateBackgroundTimer);
   stopTaskbarZOrderKeeper();
   unregisterWindowToggleShortcut();
+  syncAgyDockPolling(false);
   edgeDockController?.stop();
   notchController?.dispose();
   clearTimeout(notchRateTimer);

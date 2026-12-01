@@ -80,6 +80,39 @@ test('overlapping operations cannot start another helper and native failures sta
   assert.deepEqual(await failing(event, 'status'), { ok: false, code: 'unavailable' });
 });
 
+test('host AGY reads and interactive switches publish the same verified identity', async () => {
+  const liveAccounts = [];
+  const commands = [];
+  let finishStatus;
+  const run = setup(request => {
+    commands.push(request.command);
+    if (request.command === 'status') {
+      assert.deepEqual(request.oauthEmails, []);
+      return new Promise(resolve => { finishStatus = resolve; });
+    }
+    return { ...success, liveEmail: 'B@EXAMPLE.TEST' };
+  }, {
+    onLiveAccount: account => liveAccounts.push(account)
+  });
+
+  const reading = run.readLiveAccount();
+  assert.equal(run.readLiveAccount(), reading);
+  const switching = run(event, 'switch', { id: 'save-a' });
+  assert.deepEqual(commands, ['status']);
+  finishStatus(success);
+  await reading;
+  assert.equal((await switching).ok, true);
+  assert.deepEqual(commands, ['status', 'switch']);
+  assert.deepEqual(liveAccounts, ['a@example.test', 'b@example.test'].map(accountEmail => ({
+    provider: 'antigravity', accountEmail, accountKey: accountKey(accountEmail)
+  })));
+
+  const signedOut = run.readLiveAccount();
+  finishStatus({ ...success, liveEmail: null });
+  await signedOut;
+  assert.equal(liveAccounts.at(-1), null);
+});
+
 test('the Dock gets only linked switch targets and cannot manage saved sessions', async () => {
   const dockFrame = {};
   const dockSender = { mainFrame: dockFrame };

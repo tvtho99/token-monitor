@@ -2070,6 +2070,39 @@ test('an Antigravity group pin uses only that group across visible accounts', ()
   assert.equal(normalizeEdgeDockItems([{ type: 'limit', provider: 'claude', windowKey }])[0].windowKey, '');
 });
 
+test('Windows Edge Dock follows the active AGY account for automatic and pinned quotas', () => {
+  const session = { kind: 'session', label: 'Gemini 5-hour', remainingPercent: 100 };
+  const weekly = { kind: 'weekly', label: 'Gemini weekly', remainingPercent: 100 };
+  const active = provider('antigravity', { accountKey: 'active', windows: [session, weekly] });
+  const other = provider('antigravity', { accountKey: 'other', windows: [
+    { ...session, remainingPercent: 10 },
+    { ...weekly, remainingPercent: 5 }
+  ] });
+  const stats = { limits: { providers: [other, active] } };
+  const build = (activeAgyAccount, item = {}) => buildEdgeDockCells(stats, {
+    activeAgyAccount,
+    items: normalizeEdgeDockItems([{ type: 'limit', provider: 'antigravity', ...item }])
+  })[0];
+  const group = { windowKey: JSON.stringify(['group', 'Gemini']) };
+
+  for (const item of [{}, group, { windowKey: limitWindowKey(weekly) }]) {
+    const cell = build(active, item);
+    assert.equal(cell.remainingPercent, 100);
+    assert.equal(cell.severityPercent, 100);
+    assert.deepEqual(cell.accounts.map(account => account.accountKey), ['other', 'active']);
+  }
+  assert.equal(build(other, group).remainingPercent, 10);
+  assert.equal(build(other, group).severityPercent, 5);
+  assert.equal(build(active, { ...group, hiddenAccounts: ['active'] }).remainingPercent, null);
+  assert.equal(build(null).remainingPercent, null);
+  assert.equal(build(undefined).remainingPercent, 10);
+  active.windows = [session];
+  assert.equal(build(active, { windowKey: limitWindowKey(weekly) }).remainingPercent, null);
+  active.stale = true;
+  assert.equal(build(active, group).remainingPercent, null);
+  assert.equal(build(active, group).status, 'stale');
+});
+
 test('backend identity separates same-label windows and survives label changes', () => {
   const first = { kind: 'session', label: 'Some quota', limitId: 'feature-a', windowMinutes: 300, additional: true, remainingPercent: 30 };
   const second = { ...first, limitId: 'feature-b', remainingPercent: 70 };

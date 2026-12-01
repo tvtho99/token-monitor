@@ -624,12 +624,12 @@
     const activeHeadline = id === 'codex' && options.accountMode !== 'lowest'
       ? projected.find((account) => account.summary.active && account.summary.headlineRemaining !== null) || null
       : null;
-    // A fixed third-party headline must not silently switch to a sibling when
-    // the selected account is hidden, missing, stale or unable to report.
-    const specificMode = id === 'thirdparty' && options.accountMode === 'specific';
-    const specificAccount = specificMode
-      ? projected.find((account) => options.accountKey && account.record.accountKey === options.accountKey) || null
-      : null;
+    // A selected account needs its own reading, even when another row can report.
+    const agyMode = id === 'antigravity' && options.activeAgyAccount !== undefined;
+    const specificMode = agyMode || (id === 'thirdparty' && options.accountMode === 'specific');
+    const specificAccount = specificMode ? projected.find(({ record }) => agyMode
+      ? options.activeAgyAccount && accountIdentity.sameAccount(options.activeAgyAccount, record)
+      : options.accountKey && record.accountKey === options.accountKey) : null;
     const headline = specificMode
       ? (specificAccount && (specificAccount.summary.headlineRemaining !== null
         || specificAccount.summary.headlineIsMoney) ? specificAccount : null)
@@ -657,7 +657,7 @@
         ? (specificAccount?.summary.status === 'stale' ? 'stale' : 'error')
         : (accounts.some((account) => account.summary.status === 'stale') ? 'stale' : 'error')),
       remainingPercent: headline ? headline.summary.headlineRemaining : null,
-      severityPercent: groupKey ? groupSeverity : headline?.summary.severityPercent ?? null,
+      severityPercent: groupKey && !agyMode ? groupSeverity : headline?.summary.severityPercent ?? null,
       windowKind: headlineWindow ? String(headlineWindow.kind || '') : '',
       // The headline window's cycle boundary plus the identities the Limits
       // view keys its rows on. The rail's refill motion needs them to tell a
@@ -947,6 +947,7 @@
           syncActive: options.syncActive,
           codexManagedAccounts: options.codexManagedAccounts,
           activeCodexAccountId: options.activeCodexAccountId,
+          activeAgyAccount: options.activeAgyAccount,
           codexResetForecast: options.codexResetForecast
         }));
       }

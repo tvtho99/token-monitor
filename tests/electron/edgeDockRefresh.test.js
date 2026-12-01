@@ -27,6 +27,7 @@ function fixture() {
   const history = deferred();
   const calls = [];
   const context = {
+    process: { platform: 'darwin' },
     AbortSignal,
     setTimeout,
     clearTimeout,
