@@ -10,6 +10,16 @@ const { _quotaSummaryWindows } = require('./probe');
 
 /** @typedef {{ env?: NodeJS.ProcessEnv, signal?: AbortSignal, execFile?: typeof execFile }} CliDeps */
 
+// Keep AGY's local profile, keyring, ADC and network settings without sharing app secrets.
+const AGY_ENV_KEYS = new Set([
+  'PATH', 'HOME', 'GEMINI_CLI_HOME', 'TMPDIR', 'TMP', 'TEMP',
+  'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA', 'SYSTEMROOT', 'WINDIR',
+  'XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_CACHE_HOME', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS',
+  'AGY_ADC_AUTH', 'GOOGLE_APPLICATION_CREDENTIALS', 'GOOGLE_CLOUD_QUOTA_PROJECT', 'GOOGLE_CLOUD_LOCATION',
+  'HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy',
+  'SSL_CERT_FILE', 'SSL_CERT_DIR'
+]);
+
 function parseCliUsage(/** @type {string} */ stdout) {
   const report = JSON.parse(stdout);
   const groups = report?.command?.data?.groups;
@@ -47,7 +57,7 @@ function runAgy(command, args, timeout, deps) {
   return new Promise((resolve, reject) => {
     const child = (deps.execFile || execFile)(command, args, {
       cwd: os.tmpdir(),
-      env: { ...deps.env, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+      env: deps.env,
       encoding: 'utf8',
       timeout,
       killSignal: 'SIGKILL',
@@ -71,7 +81,10 @@ async function readAntigravityCliQuota(deps = {}) {
   const env = deps.env || process.env;
   const command = findAgy(env);
   if (!command) return null;
-  const cliDeps = { ...deps, env };
+  const cliEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
+    AGY_ENV_KEYS.has(process.platform === 'win32' ? key.toUpperCase() : key)));
+  cliEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
+  const cliDeps = { ...deps, env: cliEnv };
   const version = await runAgy(command, ['--version'], 3000, cliDeps);
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
   if (!match) return null;
