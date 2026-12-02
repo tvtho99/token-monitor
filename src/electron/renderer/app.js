@@ -560,6 +560,9 @@ Object.assign(els, {
   hubAddressList: document.getElementById('hubAddressList'),
   syncUploadIntervalInput: document.getElementById('syncUploadIntervalInput'),
   collectionCadenceInput: document.getElementById('collectionCadenceInput'),
+  trendCollectionInput: document.getElementById('trendCollectionInput'),
+  trendIntervalRow: document.getElementById('trendIntervalRow'),
+  trendIntervalSelect: document.getElementById('trendIntervalSelect'),
   sessionUsageArchiveInput: document.getElementById('sessionUsageArchiveInput'),
   sessionUsageArchiveStatus: document.getElementById('sessionUsageArchiveStatus'),
   reduceMotionInputs: Array.from(document.querySelectorAll('input[name="reduceMotionOption"]')),
@@ -6893,20 +6896,11 @@ function openHomeSettings() {
   });
 }
 
-function openTrendSettings() {
+function openTrendCollectionSettings() {
   if (!els.settingsPanel) return;
-  hideHomeTrendTooltip();
-  els.settingsPanel.classList.remove('hidden');
-  els.shell.classList.add('settings-open');
-  els.shell.style.transform = 'translateZ(0)';
-  setSettingsSectionExpanded('main', true);
-  state.mainSettingsView = 'trends';
-  state.homeLimitProvidersOpen = false;
-  syncSettingsForm();
-  ensureServiceStatusTicker();
-  requestAnimationFrame(() => {
-    els.mainViewInspector?.scrollIntoView({ block: 'nearest' });
-  });
+  if (!isSettingsPanelOpen()) openSettingsPanel();
+  anchorSettingsScroll(els.trendCollectionInput, () => setSettingsSectionExpanded('tools', true), 14);
+  els.trendCollectionInput?.focus({ preventScroll: true });
 }
 
 // Cleared when the panel closes, not when it opens: `syncSettingsForm()` runs on
@@ -9119,7 +9113,7 @@ function renderHomeTrendsModule() {
       action.textContent = t('home.enableHistory');
       action.addEventListener('click', (event) => {
         event.stopPropagation();
-        openTrendSettings();
+        openTrendCollectionSettings();
       });
       module.querySelector('.home-module-meta').after(action);
     }
@@ -12281,6 +12275,17 @@ function syncSettingsForm() {
         ? String(allowed.includes(value) ? value : 300000)
         : 'live';
   }
+  if (els.trendCollectionInput) {
+    const enabled = state.settings.historyEnabled !== false;
+    els.trendCollectionInput.checked = enabled;
+    els.trendIntervalRow.classList.toggle('hidden', !enabled);
+    const value = String(state.settings.historyIntervalMs);
+    els.trendIntervalSelect.value = value;
+    if (!els.trendIntervalSelect.value) els.trendIntervalSelect.value = '900000';
+    for (const option of els.trendIntervalSelect.options) {
+      option.textContent = t('settings.collection.trendIntervalMinutes', { n: Number(option.value) / 60000 });
+    }
+  }
   if (els.wslScanInput) els.wslScanInput.checked = state.settings.wslScanEnabled === true;
   if (els.sessionUsageArchiveInput) els.sessionUsageArchiveInput.checked = state.settings.sessionUsageArchiveEnabled !== false;
   renderAutomaticAppUpdateControl();
@@ -12687,12 +12692,10 @@ const MAIN_VIEW_SETTINGS = {
   model: renderModelViewSettingsList,
   project: renderProjectSettingsList,
   session: renderSessionSettingsList,
-  trends: renderTrendSettingsList,
   status: renderServiceProviderList
 };
 
 function onMainViewVisibilityToggle(id) {
-  if (id === 'trends') return onTrendVisibilityToggle();
   if (id === 'project') return onProjectVisibilityToggle();
   return onViewVisibilityToggle(id);
 }
@@ -12730,7 +12733,7 @@ function createMainViewRow(view, { selected, disabled, orderable, count }) {
   if (orderable) {
     row.append(createPreferenceOrderHandle({ kind: 'view', id, label, count }));
     row.addEventListener('pointerdown', (event) => viewPreferenceRowDrag.startRowDrag(event, id));
-  } else if (id !== 'limits' || !disabled) {
+  } else if (!disabled || id === 'project') {
     const add = document.createElement('button');
     add.type = 'button';
     add.className = 'main-view-add';
@@ -12770,7 +12773,7 @@ function renderViewPreferences() {
   const selected = views.find(({ id }) => id === state.mainSettingsView);
   const selectedOff = !shownIds.has(selected.id);
   renderMainViewInspector(selected, { off: selectedOff, lastVisible: !selectedOff && shown.length === 1,
-    unavailable: selected.id === 'limits' && disabled.has(selected.id) });
+    unavailable: disabled.has(selected.id) && (selected.id === 'limits' || selected.id === 'trends') });
   if (focusedView && document.activeElement === document.body) {
     els.viewDisplayList.querySelector(`[data-view="${focusedView}"] .preference-order-handle`)?.focus({ preventScroll: true });
   }
@@ -12801,7 +12804,7 @@ function renderMainViewInspector(view, { off, lastVisible, unavailable }) {
   heading.append(title);
   // The switch sits in the header: it acts on the whole view, and the
   // subtitle carries its state or, when it is locked, the reason.
-  const status = unavailable ? t('settings.views.limitsUnavailable')
+  const status = unavailable ? t(view.id === 'trends' ? 'home.historyDisabled' : 'settings.views.limitsUnavailable')
     : lastVisible ? t('settings.views.lastVisible')
       : off ? t('settings.views.hiddenGroup') : '';
   const visibilityInput = document.createElement('input');
@@ -12822,6 +12825,14 @@ function renderMainViewInspector(view, { off, lastVisible, unavailable }) {
   header.append(badge, heading, visibilityInput);
   inspector.setAttribute('aria-labelledby', title.id);
   inspector.replaceChildren(header);
+  if (view.id === 'trends' && unavailable) {
+    const link = document.createElement('button');
+    link.type = 'button';
+    link.className = 'main-view-link';
+    link.textContent = t('settings.collection.usageCollection');
+    link.addEventListener('click', openTrendCollectionSettings);
+    inspector.append(link);
+  }
   const settings = MAIN_VIEW_SETTINGS[view.id];
   if (settings) inspector.append(settings());
   if (focusedReset && document.activeElement === document.body) {
@@ -13329,54 +13340,6 @@ function renderModelViewSettingsList() {
   return wrap;
 }
 
-function renderTrendSettingsList() {
-  const wrap = document.createElement('div');
-  wrap.id = 'trendSettingsList';
-  wrap.className = 'settings-nested-list trend-settings-list';
-  const label = document.createElement('label');
-  label.className = 'checkbox-label trend-settings-row';
-  const input = document.createElement('input');
-  input.type = 'checkbox';
-  input.checked = state.settings?.historyEnabled !== false;
-  const text = document.createElement('span');
-  text.textContent = t('settings.views.enableTrend');
-  label.append(input, text);
-  wrap.append(label);
-
-  const HISTORY_INTERVAL_OPTIONS = [300000, 600000, 900000, 1800000, 3600000];
-  const intervalRow = document.createElement('div');
-  intervalRow.className = 'status-provider-interval';
-  intervalRow.classList.toggle('hidden', !input.checked);
-  const intervalLabel = document.createElement('span');
-  intervalLabel.className = 'settings-item-text';
-  intervalLabel.textContent = t('settings.views.trendInterval');
-  const select = document.createElement('select');
-  select.id = 'trendIntervalSelect';
-  const currentMs = HISTORY_INTERVAL_OPTIONS.includes(Number(state.settings?.historyIntervalMs)) ? Number(state.settings.historyIntervalMs) : 900000;
-  for (const ms of HISTORY_INTERVAL_OPTIONS) {
-    const option = document.createElement('option');
-    option.value = String(ms);
-    option.textContent = t('settings.views.trendIntervalMinutes', { n: ms / 60000 });
-    if (ms === currentMs) option.selected = true;
-    select.appendChild(option);
-  }
-  select.addEventListener('change', () => void saveSettings({ historyIntervalMs: Number(select.value) }));
-  select.setAttribute('aria-label', intervalLabel.textContent);
-  intervalRow.append(intervalLabel, select);
-  addRenderedSettingReset(intervalRow, intervalLabel, intervalLabel, 'historyIntervalMs');
-  wrap.append(intervalRow);
-
-  input.addEventListener('change', async () => {
-    const enabling = input.checked;
-    intervalRow.classList.toggle('hidden', !enabling);
-    await setTrendEnabled(enabling);
-    state.trendsActivating = enabling;
-    renderHomeIfVisible();
-  });
-
-  return wrap;
-}
-
 function renderProjectSettingsList() {
   const wrap = document.createElement('div');
   wrap.id = 'projectSettingsList';
@@ -13395,17 +13358,6 @@ function renderProjectSettingsList() {
     await refreshStats({ force: true });
   });
   return wrap;
-}
-
-async function setTrendEnabled(enabled) {
-  if (!enabled) {
-    await saveSettings({ historyEnabled: enabled });
-    return;
-  }
-  const hidden = hiddenViewSet();
-  hidden.delete('trends');
-  const nextHiddenViews = Array.from(hidden).join(',');
-  await saveSettings({ historyEnabled: enabled, hiddenViews: nextHiddenViews });
 }
 
 async function setProjectsEnabled(enabled) {
@@ -15793,15 +15745,6 @@ async function onViewVisibilityToggle(viewId) {
   await saveSettings({ hiddenViews: Array.from(hidden).join(',') });
 }
 
-async function onTrendVisibilityToggle() {
-  if (state.settings?.historyEnabled === false) {
-    await setTrendEnabled(true);
-    await refreshStats({ force: true });
-    return;
-  }
-  await onViewVisibilityToggle('trends');
-}
-
 async function onProjectVisibilityToggle() {
   if (state.settings?.projectsEnabled === false) {
     await setProjectsEnabled(true);
@@ -17090,6 +17033,15 @@ els.collectionCadenceInput?.addEventListener('change', async () => {
         ? Number(state.settings.collectionIntervalMs || 300000)
         : Number(value)
   });
+});
+els.trendCollectionInput?.addEventListener('change', async () => {
+  const enabled = els.trendCollectionInput.checked;
+  await saveSettings({ historyEnabled: enabled });
+  state.trendsActivating = enabled;
+  renderHomeIfVisible();
+});
+els.trendIntervalSelect?.addEventListener('change', () => {
+  void saveSettings({ historyIntervalMs: Number(els.trendIntervalSelect.value) });
 });
 document.getElementById('fullUsageScanButton')?.addEventListener('click', async (event) => {
   const button = event.currentTarget;
@@ -20304,7 +20256,7 @@ function createLegacyAccountOwners() {
  owners.cursor = window.TokenMonitorCursorAccountOwner.create({ document, window, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'cursor').label, initial: {cursorAccount: state.cursorAccount, cursorAccountExpanded: state.cursorAccountExpanded}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('cursor'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), accountShellApi, t: (...args) => t(...args), accountShellErrors, setCursorStatusText: (...args) => setCursorStatusText(...args), setSettingsSectionExpanded: (...args) => setSettingsSectionExpanded(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), limitProviderPresentationApi, refreshStats: (...args) => refreshStats(...args), setAccountShellError: (...args) => setAccountShellError(...args), accountProfileSaves });
  Object.defineProperty(state, 'cursorAccount', { configurable: true, get: () => owners.cursor.state.cursorAccount, set: value => { owners.cursor.state.cursorAccount = value; } });
  Object.defineProperty(state, 'cursorAccountExpanded', { configurable: true, get: () => owners.cursor.state.cursorAccountExpanded, set: value => { owners.cursor.state.cursorAccountExpanded = value; } });
- owners.antigravity = window.TokenMonitorAntigravityAccountOwner.create({ document, window, getLocale: currentLocale, setDetailTooltip: (...args) => limitWindowsView.setDetailTooltip(...args), providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'antigravity').label, initial: {antigravityAccountError: state.antigravityAccountError, antigravitySignInBusy: state.antigravitySignInBusy, antigravityAccountExpanded: state.antigravityAccountExpanded}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('antigravity'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), accountShellApi, t: (...args) => t(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), limitProviderPresentationApi, translatedLimitProviderTag: (...args) => translatedLimitProviderTag(...args), refreshStats: (...args) => refreshStats(...args) });
+ owners.antigravity = window.TokenMonitorAntigravityAccountOwner.create({ document, window, getLocale: currentLocale, setDetailTooltip: (...args) => limitWindowsView.setDetailTooltip(...args), providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'antigravity').label, initial: {antigravityAccountError: state.antigravityAccountError, antigravitySignInBusy: state.antigravitySignInBusy, antigravityAccountExpanded: state.antigravityAccountExpanded}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('antigravity'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, strictLocalProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), accountShellApi, t: (...args) => t(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), limitProviderPresentationApi, translatedLimitProviderTag: (...args) => translatedLimitProviderTag(...args), refreshStats: (...args) => refreshStats(...args) });
  Object.defineProperty(state, 'antigravityAccountError', { configurable: true, get: () => owners.antigravity.state.antigravityAccountError, set: value => { owners.antigravity.state.antigravityAccountError = value; } });
  Object.defineProperty(state, 'antigravitySignInBusy', { configurable: true, get: () => owners.antigravity.state.antigravitySignInBusy, set: value => { owners.antigravity.state.antigravitySignInBusy = value; } });
  Object.defineProperty(state, 'antigravityAccountExpanded', { configurable: true, get: () => owners.antigravity.state.antigravityAccountExpanded, set: value => { owners.antigravity.state.antigravityAccountExpanded = value; } });

@@ -751,7 +751,21 @@ body.is-windows.floating-bubble-collapsed-right .floating-bubble-tab {
 }
 .settings-panel .checkbox-label.is-disabled .settings-item-title { color: var(--muted); }
 .settings-group { display: grid; min-width: 0; gap: 8px; }
-.session-archive-settings .session-archive-toggle { color: var(--text); }
+/* Collection cards use spacing to group controls within each card. */
+.settings-panel :is(.usage-collection-settings, .settings-wsl-block) .checkbox-label label.settings-item-title { color: var(--text); }
+.settings-panel .usage-collection-settings .settings-item + .settings-item { border-top: 0; }
+.settings-panel .usage-collection-settings .settings-item {
+  min-height: 34px;
+  padding-block: 3px;
+}
+.usage-collection-settings > .collection-settings-block { margin-top: 0; }
+.settings-panel .usage-collection-settings > .full-usage-scan-setting { margin-top: 8px; }
+.settings-panel .usage-collection-settings :is(select, .select-control-trigger, #fullUsageScanButton) {
+  min-height: 27px;
+  padding-block: 0;
+  font-size: inherit;
+  line-height: 1.25;
+}
 .session-archive-footer {
   display: flex;
   align-items: center;
@@ -760,6 +774,7 @@ body.is-windows.floating-bubble-collapsed-right .floating-bubble-tab {
   min-width: 0;
 }
 .session-archive-footer .settings-note { min-width: 0; }
+.session-archive-settings > .session-archive-footer { margin-top: 0; }
 .session-archive-clear {
   flex: 0 0 auto;
   width: auto;
@@ -780,8 +795,7 @@ body.is-windows.floating-bubble-collapsed-right .floating-bubble-tab {
 }
 .session-archive-clear:focus-visible { outline: 1px solid rgba(244, 119, 136, 0.46); outline-offset: 1px; }
 .session-archive-clear:disabled { opacity: 0.38; cursor: default; }
-.settings-wsl-block { display: grid; gap: 6px; min-width: 0; }
-.wsl-panel { display: grid; gap: 4px; margin-top: 4px; }
+.wsl-panel { display: grid; gap: 4px; }
 .export-auto-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-width: 0; }
 .export-auto-head .export-auto-toggle { flex: 1 1 auto; min-width: 0; }
 .export-status-pill { flex: 0 0 auto; }
@@ -2185,10 +2199,16 @@ span.settings-note.settings-item-desc {
 .hub-address-iface { color: var(--muted); font-size: 0.59375rem; flex: 0 0 auto; }
 .hub-address-row .icon-button { width: 26px; height: 26px; flex: 0 0 auto; font-size: 12px; }
 .settings-note.hub-warning { color: var(--orange); }
+.sync-automatic { display: grid; gap: 6px; }
+.sync-automatic h3 { margin: 0; }
+.sync-automatic ul { display: grid; gap: 5px; margin: 0; padding: 0; list-style: none; }
+.sync-automatic li { display: grid; grid-template-columns: 12px minmax(0, 1fr); gap: 6px; align-items: baseline; color: var(--muted); font-size: 0.6875rem; }
+.sync-automatic li::before { content: ''; width: 4px; height: 7px; margin-left: 3px; border: solid var(--accent); border-width: 0 1.5px 1.5px 0; transform: rotate(45deg); }
 .sync-content-body { display: grid; min-width: 0; gap: 10px; }
-.sync-content-options { min-width: 0; }
+.sync-content-options { min-width: 0; border-top: 1px solid var(--row-divider); }
 .settings-panel .sync-content-options .sync-content-option { flex-wrap: nowrap; align-items: center; min-height: 44px; padding: 8px 0; box-sizing: border-box; }
-.sync-content-options > .sync-content-option ~ .sync-content-option { border-top: 1px solid var(--row-divider); }
+.sync-content-options > .sync-content-option { border-top: 0; }
+.sync-content-options > .sync-content-option:not([hidden]) ~ .sync-content-option { border-top: 1px solid var(--row-divider); }
 .sync-content-option .settings-item-text { flex: 1 1 0; gap: 3px; }
 .sync-content-option:has(> input:disabled) .settings-item-title { color: var(--muted); }
 .sync-content-notice { display: flex; align-items: flex-start; gap: 10px; padding: 8px 10px; border-radius: 6px; background: rgba(var(--overlay-rgb), 0.04); }
@@ -2198,8 +2218,6 @@ span.settings-note.settings-item-desc {
 .settings-panel button.sync-content-retry:focus-visible { outline: 1px solid var(--accent); outline-offset: 3px; }
 .settings-panel button.sync-content-retry:disabled { opacity: 0.5; cursor: default; }
 .sync-content-cleanup { display: grid; gap: 6px; }
-.settings-panel .sync-content-body .checkbox-label > input[type="checkbox"] { appearance: auto; width: 14px; height: 14px; flex: 0 0 14px; margin: 0; border: initial; background: initial; accent-color: var(--accent); }
-.settings-panel .sync-content-body .checkbox-label > input[type="checkbox"]::before { content: none; }
 .sync-content-dialog,
 .settings-help-popover { width: min(340px, calc(100vw - 32px)); max-height: calc(100vh - 32px); box-sizing: border-box; overflow-y: auto; padding: 16px; color: var(--text); font-size: 0.6875rem; line-height: 1.5; -webkit-app-region: no-drag; }
 .settings-help-heading { display: flex; align-items: center; gap: 3px; }
@@ -11447,12 +11465,12 @@ html.native-liquid-glass .view-switcher-menu-item { border-radius: 9px; }
 /* Connection metadata stays compact; explanations belong to the source menu. */
 .limit-provider-connection-sources { min-width: 0; container-type: inline-size; }
 .connection-source-card { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 9px 12px; border: 1px solid var(--line); border-radius: 12px; background: rgba(var(--overlay-rgb), .025); }
-.connection-source-copy { flex: 1; min-width: 0; }
+.connection-source-copy { flex: 1 1 auto; min-width: min-content; }
 .connection-source-copy .settings-item-title { font-size: .6875rem; font-weight: 500; line-height: 1.4; }
 .connection-source-copy .settings-item-title, .connection-source-copy .settings-item-desc { display: block; }
 .connection-source-copy .settings-item-desc { margin-top: 3px; font-size: .59375rem; line-height: 1.4; }
 .connection-source-actions > .settings-item-desc:empty { display: none; }
-.connection-source-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; max-width: 52%; text-align: right; overflow-wrap: anywhere; }
+.connection-source-actions { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; min-width: 0; text-align: right; overflow-wrap: anywhere; }
 .connection-source-list { display: inline-flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 5px; color: var(--readable-muted); font-size: .65625rem; font-weight: 500; line-height: 1.4; }
 .connection-source-list.is-idle { color: var(--muted); }
 .connection-source-list:has(.is-live) .connection-source-item:not(.is-live) { color: var(--muted); opacity: .72; }
