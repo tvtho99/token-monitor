@@ -93,8 +93,9 @@ async function smoke() {
   await waitFor(find(action('switch', 'beta')) + '?.checkVisibility()', 'Switch on the Beta account panel');
   const row = selector => find(selector) + '?.closest(".limit-account-row")';
   assert.match(await js(row(action('switch', 'beta')) + '.textContent'), /Beta.*Switch/);
-  assert.match(await js(row('.edge-dock-agy-current') + '.textContent'), /Alpha/);
-  assert.equal(await js(find('.edge-dock-agy-current') + '.textContent'), 'In use');
+  assert.match(await js(row('.edge-dock-agy-control.limit-account-active-zone') + '.textContent'), /Alpha/);
+  assert.equal(await js(find('.edge-dock-agy-control.limit-account-active-zone .limit-live-badge') + '.textContent'), '✓');
+  assert.equal(await js(find('.edge-dock-agy-control.limit-account-active-zone .limit-account-active-popover') + '.textContent'), 'In use');
   assert.match(await js(row('.edge-dock-agy-not-saved') + '.textContent'), /Gamma.*Not saved/);
   assert.equal(await js(row('.edge-dock-agy-not-saved') + '.querySelector("button") === null'), true);
   assert.equal(await js(find(action('toggle')) + ' === null'), true);
@@ -114,7 +115,7 @@ async function smoke() {
   await waitFor(find(action('switch', 'beta')) + '?.getAttribute("aria-disabled") === "true"', 'pending approval');
   resolvePrompt(true);
   await waitFor(find(action('switch', 'alpha')) + '?.checkVisibility()', 'changed active account');
-  assert.match(await js(row('.edge-dock-agy-current') + '.textContent'), /Beta/);
+  assert.match(await js(row('.edge-dock-agy-control.limit-account-active-zone') + '.textContent'), /Beta/);
   assert.deepEqual(switches, ['beta', 'beta']);
   assert.equal(statusReads, 1);
 
@@ -139,7 +140,7 @@ async function smoke() {
   payload.cell = { ...prior, id: 'limit:claude', provider: 'claude', accounts: [
     { record: { provider: 'claude', accountKey: 'key-alpha', accountName: 'Claude', status: 'ok', windows: [] } }
   ] };
-  const agyControls = '.edge-dock-agy-button, .edge-dock-agy-current, .edge-dock-agy-not-saved';
+  const agyControls = '.edge-dock-agy-control > :is(.limit-live-badge, .limit-account-active-popover, .limit-account-switch-popover), .edge-dock-agy-not-saved, .edge-dock-agy-message';
   holdPlacement = true;
   push();
   await waitFor('document.querySelector(\'.edge-dock-staging [data-cell-id="limit:claude"]\')', 'the hovered Claude card to stage');

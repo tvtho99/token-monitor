@@ -26,6 +26,7 @@ function settingsDefaults() {
     ...require('../src/shared/limits/collector'), ...require('../src/shared/currency'),
     ...require('../src/shared/trayLayout'), ...require('../src/shared/clientTracking'),
     ...require('../src/electron/syncUploadScheduler'), ...require('../src/electron/syncContentRuntime'),
+    ...require('../src/electron/macBackdropMode'),
     ...require('../src/electron/renderer/viewDisplayPreferences'), ...require('../src/electron/renderer/homeModulePreferences'),
     ...require('../src/electron/limits/accountSettings'),
     fontSettingsApi: require('../src/shared/fontSettings'), pluginPlacements: require('../src/shared/plugins/placements'),
