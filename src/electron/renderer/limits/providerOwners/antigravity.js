@@ -14,6 +14,7 @@
  const { document, window, setAccountGroupExpanded, isSettingsSurfaceVisible, accountShellApi, t, renderSettingsSummaries, refreshStats } = host;
  const state = {antigravityAccountError: host.initial.antigravityAccountError, antigravitySignInBusy: host.initial.antigravitySignInBusy, antigravityAccountExpanded: host.initial.antigravityAccountExpanded};
  Object.defineProperty(state, 'settings', { get: host.getSettings });
+ const isCliOnly = () => (state.settings?.antigravityQuotaSource || 'cli') === 'cli';
  const agyPanel = document.getElementById('agySwitcherPanel');
  const switcher = agyPanel && window.tokenMonitor.agySwitcher && window.TokenMonitorAgySwitcher?.create({
    document, container: agyPanel, t, getLocale: host.getLocale, getSettings: host.getSettings,
@@ -21,7 +22,6 @@
    isVisible: () => isSettingsSurfaceVisible() && agyPanel.isConnected && !agyPanel.closest('.hidden'),
    onChange: () => accountList?.refreshReadings()
  });
-
 function setAntigravityAccountExpanded(expanded) {
   setAccountGroupExpanded('antigravity', expanded, 'antigravityAccountExpanded');
   switcher?.sync();
@@ -54,7 +54,7 @@ function renderAntigravityStatus() {
   if (!accountList) accountList = window.TokenMonitorLegacyAccountList.create({
       sourceLabel: account => t(account.source === 'local-cli' ? 'settings.limits.sources.cli' : 'settings.limits.sources.oauth'),
       editor: { retryAvailable: () => Boolean(state.antigravityAccountError), isOpen: () => state.antigravitySignInBusy || Boolean(state.antigravityAccountError), allowBusyCancel: true, nodes: ['antigravityLoginStatus', 'antigravityAccountErrorMessage', 'antigravityCancelLoginButton'], cancel: () => { if (state.antigravitySignInBusy) document.getElementById('antigravityCancelLoginButton')?.click(); else { state.antigravityAccountError = ''; renderAntigravityStatus(); } } },
-    document, provider: 'antigravity', label: host.providerLabel || 'Antigravity', add: startAntigravityLogin, container: listEl, t, bridge: window.tokenMonitor,
+    document, provider: 'antigravity', label: host.providerLabel || 'Antigravity', add: startAntigravityLogin, hideAdd: isCliOnly, container: listEl, t, bridge: window.tokenMonitor,
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     enabled: (account, value) => window.tokenMonitor.antigravity.setAccountEnabled(account.id, value),
     remove: account => window.tokenMonitor.antigravity.removeAccount(account.id),
@@ -63,9 +63,15 @@ function renderAntigravityStatus() {
     changed: result => { if (result.accounts) state.settings.antigravityManagedAccounts = result.accounts; },
     refresh: renderAntigravityStatus, busy: () => state.antigravitySignInBusy || switcher?.busy(),
     readings: () => host.localProviderStatuses('antigravity'),
+    statusReading: (account, reading) => (
+      account.source !== 'local-cli' && account.source !== 'remote'
+        && isCliOnly()
+        ? { status: 'disabled' }
+        : reading
+    ),
     localAccounts: () => {
       const reading = host.strictLocalProviderStatuses('antigravity').find(row => row.source === 'cli' && row.accountKey);
-      if (!reading || state.settings?.antigravityLocalLimitsEnabled === false) return [];
+      if (!reading || state.settings?.antigravityQuotaSource === 'oauth') return [];
       return [{
         id: 'local-cli', source: 'local-cli', accountKey: reading.accountKey, enabled: true,
         accountName: t('settings.sync.panel.thisDevice'), canPause: false, removable: false
@@ -77,7 +83,7 @@ function renderAntigravityStatus() {
   renderSettingsSummaries();
 }
 async function startAntigravityLogin() {
-  if (state.antigravitySignInBusy) return;
+  if (state.antigravitySignInBusy || isCliOnly()) return;
   state.antigravitySignInBusy = true;
   state.antigravityAccountError = '';
   renderAntigravityStatus();
