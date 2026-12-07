@@ -3527,6 +3527,40 @@ test('history hover is automatic by default and optional without adding a separa
   } finally { global.setTimeout = nativeSetTimeout; global.clearTimeout = nativeClearTimeout; }
 });
 
+test('Reset forecast blocks new history hover while the rest of the account still opens it', t => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const opened = [];
+  let activeKey = 'previous-account';
+  const history = { key: () => 'codex', activeKey: () => activeKey, open: async key => opened.push(key), enter() {}, leave() {} };
+  const row = dockView({ codexResetForecastEnabled: true }, { history }).renderLimitProviderRow('codex', 'Codex', {
+    provider: 'codex', status: 'ok', windows: [{ kind: 'weekly', usedPercent: 20 }]
+  }, '#123456');
+  row.isConnected = true;
+  row.getBoundingClientRect = () => ({ x: 0, y: 0, width: 300, height: 100 });
+  const forecast = row.find('codex-reset-forecast');
+  const title = row.find('limit-name-title');
+  forecast.closest = selector => selector === '.codex-reset-forecast' ? forecast : null;
+  title.closest = () => null;
+  row.contains = node => [...row.walk()].includes(node);
+  let overForecast = true;
+  const query = row.querySelector.bind(row);
+  row.querySelector = selector => selector === '.codex-reset-forecast:hover' ? (overForecast ? forecast : null) : query(selector);
+
+  row.listeners.pointerenter();
+  assert.deepEqual(opened, [], 'entering through the forecast cannot switch a visible preview');
+  overForecast = false;
+  row.listeners.pointerover({ target: title, relatedTarget: forecast });
+  t.mock.timers.tick(160);
+  assert.deepEqual(opened, ['codex'], 'moving from the forecast to the title restores hover');
+
+  activeKey = '';
+  row.listeners.pointerenter();
+  overForecast = true;
+  row.listeners.pointerover({ target: forecast, relatedTarget: title });
+  t.mock.timers.tick(160);
+  assert.deepEqual(opened, ['codex'], 'moving through the account to the forecast cancels the timer');
+});
+
 test('a spend-only account can open history without inventing a percentage or adding an icon', () => {
   const opened = [];
   const history = { key: () => 'spend-account', open: async (...args) => opened.push(args), enter() {}, leave() {} };
@@ -3766,3 +3800,64 @@ for (const shape of [null, 'hh', [], ['hx'], ['h'.repeat(9)], Array(7).fill('h')
     assert.deepEqual(view.limitRowShape(view.renderLimitProviderPending('grok', 'Grok', '#888888', shape)), ['h']);
   });
 }
+
+test('Codex credits render as a note row, appear on the visible usage items checklist, and hide cleanly', () => {
+  const record = {
+    provider: 'codex',
+    windows: [
+      { kind: 'session', label: 'Session', remainingPercent: 70 },
+      { kind: 'weekly', label: '', remainingPercent: 55 },
+      { kind: 'billing', label: 'Monthly', remainingPercent: 40 },
+      { kind: 'session', label: 'Spark', remainingPercent: 90, additional: true },
+      { kind: 'billing', metric: 'credits', label: 'Credits', remaining: 1250.5, currency: 'CREDITS', showMeter: false }
+    ],
+    resetCredits: { availableCount: 2, expirations: [new Date(Date.now() + 86_400_000).toISOString()] }
+  };
+
+  const items = dockView().limitProviderUsageItems([record]);
+  assert.deepEqual(items.map((item) => item.id), [
+    usageItems.limitWindowKey({ kind: 'session', label: 'Session' }),
+    usageItems.limitWindowKey({ kind: 'weekly', label: '' }),
+    usageItems.limitWindowKey({ kind: 'billing', label: 'Monthly' }),
+    usageItems.limitWindowKey({ kind: 'session', label: 'Spark', additional: true }),
+    'credits',
+    'resets'
+  ]);
+  assert.deepEqual(items.map((item) => item.label), ['Session', 'Weekly', 'Monthly', 'Spark', 'Credits', 'Resets']);
+
+  const card = dockView().renderProviderWindows(record, '#10A37F');
+  assert.deepEqual(windowTitles(card), ['Session', 'Weekly', 'Monthly', 'Spark', 'Credits', '2 resets']);
+  const creditsRow = [...card.walk()].find((node) => node.dataset.usageItem === 'credits');
+  assert.ok(creditsRow);
+  assert.equal(creditsRow.classNames.has('limit-window-note'), true);
+  assert.equal(creditsRow.find('limit-spend-summary').textContent, '1250.50');
+
+  const hiddenCard = dockView({ limitProviderHiddenItems: { codex: ['credits'] } })
+    .renderProviderWindows(record, '#10A37F');
+  assert.deepEqual(windowTitles(hiddenCard), ['Session', 'Weekly', 'Monthly', 'Spark', '2 resets']);
+
+  const zero = { ...record, windows: record.windows.map(window => window.metric === 'credits'
+    ? { ...window, remaining: 0 } : window) };
+  const zeroCard = dockView().renderProviderWindows(zero, '#10A37F');
+  assert.equal(zeroCard.find('limit-spend-summary').textContent, '0.00');
+  assert.equal(dockView().limitProviderUsageItems([zero]).some(item => item.id === 'credits'), true);
+
+  const withoutAdditional = dockView({ showCodexAdditionalLimits: false })
+    .renderProviderWindows(record, '#10A37F');
+  assert.deepEqual(windowTitles(withoutAdditional), ['Session', 'Weekly', 'Monthly', 'Credits', '2 resets']);
+
+  const unlimitedRecord = {
+    provider: 'codex',
+    windows: [
+      { kind: 'session', label: 'Session', remainingPercent: 80 },
+      { kind: 'billing', metric: 'credits', label: 'Credits', detail: 'Unlimited', currency: 'CREDITS', showMeter: false }
+    ]
+  };
+  const unlimitedCard = dockView().renderProviderWindows(unlimitedRecord, '#10A37F');
+  assert.deepEqual(windowTitles(unlimitedCard), ['Session', 'Credits']);
+  assert.equal(unlimitedCard.find('limit-spend-summary').textContent, 'Unlimited');
+  assert.deepEqual(dockView().limitProviderUsageItems([unlimitedRecord]).map((item) => item.id), [
+    usageItems.limitWindowKey({ kind: 'session', label: 'Session' }),
+    'credits'
+  ]);
+});

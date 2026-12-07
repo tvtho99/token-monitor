@@ -52,3 +52,45 @@ test('Antigravity CLI version and quota probes receive only the allowed environm
     { file: command, args: ['-p', '/usage', '--output-format', 'json', '--log-file', os.devNull], env: allowedEnv }
   ]);
 });
+
+test('Antigravity CLI quota probe keeps env allowlist when applying resolveLimitsCliEnv', async (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agy-quota-proxy-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const command = path.join(dir, process.platform === 'win32' ? 'agy.exe' : 'agy');
+  fs.writeFileSync(command, '');
+  const pathKey = process.platform === 'win32' ? 'Path' : 'PATH';
+  const received = [];
+  const envs = [];
+  const reading = await readAntigravityCliQuota({
+    env: {
+      [pathKey]: dir,
+      HTTPS_PROXY: 'http://shell.example.test:8080',
+      TOKEN_MONITOR_SECRET: 'fixture-hub-secret',
+      AGY_CLI_DISABLE_AUTO_UPDATE: 'false'
+    },
+    async resolveLimitsCliEnv(env) {
+      received.push(env);
+      return { ...env, HTTPS_PROXY: 'http://app-proxy.example.test:7890' };
+    },
+    execFile(_file, args, options, callback) {
+      envs.push(options.env);
+      const stdout = args[0] === '--version' ? '1.5.22' : JSON.stringify({
+        status: 'SUCCESS',
+        num_turns: 0,
+        command: { data: { groups: [{
+          name: 'Gemini Models',
+          buckets: [{ id: 'gemini-weekly', window: 'weekly', remaining_fraction: 0.5 }]
+        }] } }
+      });
+      queueMicrotask(() => callback(null, stdout));
+      return {};
+    }
+  });
+
+  assert.equal(reading.windows[0].remainingFraction, 0.5);
+  assert.deepEqual(received, [{ [pathKey]: dir, HTTPS_PROXY: 'http://shell.example.test:8080' }]);
+  assert.deepEqual(envs, [
+    { [pathKey]: dir, HTTPS_PROXY: 'http://app-proxy.example.test:7890', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' },
+    { [pathKey]: dir, HTTPS_PROXY: 'http://app-proxy.example.test:7890', AGY_CLI_DISABLE_AUTO_UPDATE: 'true' }
+  ]);
+});

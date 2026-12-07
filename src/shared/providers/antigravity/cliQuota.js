@@ -8,7 +8,7 @@ const { execFile } = require('node:child_process');
 const { abortError } = require('../../probeDeadline');
 const { _quotaSummaryWindows } = require('./probe');
 
-/** @typedef {{ env?: NodeJS.ProcessEnv, signal?: AbortSignal, execFile?: typeof execFile }} CliDeps */
+/** @typedef {{ env?: NodeJS.ProcessEnv, signal?: AbortSignal, execFile?: typeof execFile, resolveLimitsCliEnv?: (env: NodeJS.ProcessEnv, signal?: AbortSignal) => Promise<NodeJS.ProcessEnv> }} CliDeps */
 
 // Keep AGY's local profile, keyring, ADC and network settings without sharing app secrets.
 const AGY_ENV_KEYS = new Set([
@@ -81,10 +81,12 @@ async function readAntigravityCliQuota(deps = {}) {
   const env = deps.env || process.env;
   const command = findAgy(env);
   if (!command) return null;
-  const cliEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
+  const baseEnv = Object.fromEntries(Object.entries(env).filter(([key]) =>
     AGY_ENV_KEYS.has(process.platform === 'win32' ? key.toUpperCase() : key)));
-  cliEnv.AGY_CLI_DISABLE_AUTO_UPDATE = 'true';
-  const cliDeps = { ...deps, env: cliEnv };
+  const childEnv = deps.resolveLimitsCliEnv
+    ? await deps.resolveLimitsCliEnv(baseEnv, deps.signal)
+    : baseEnv;
+  const cliDeps = { ...deps, env: { ...childEnv, AGY_CLI_DISABLE_AUTO_UPDATE: 'true' } };
   const version = await runAgy(command, ['--version'], 3000, cliDeps);
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version.trim());
   if (!match) return null;

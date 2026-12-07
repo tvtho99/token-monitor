@@ -516,6 +516,8 @@ test('restart reuse: anchor file on disk enables todayOnly on first interval tic
     if (originalSharedDir === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
     else process.env.TOKEN_MONITOR_SHARED_DIR = originalSharedDir;
     if (handle) try { handle.stop(); } catch (_) {}
+    // stop() queues a final anchor write; let it land before removing its dir.
+    await handle?.whenIdle();
     delete require.cache[collectorPath];
     fs.rmSync(tmpShared, { recursive: true, force: true });
   }
@@ -576,6 +578,8 @@ test('future fullScanAt forces a full scan on first interval tick', async () => 
     if (originalSharedDir === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
     else process.env.TOKEN_MONITOR_SHARED_DIR = originalSharedDir;
     if (handle) try { handle.stop(); } catch (_) {}
+    // stop() queues a final anchor write; let it land before removing its dir.
+    await handle?.whenIdle();
     delete require.cache[collectorPath];
     fs.rmSync(tmpShared, { recursive: true, force: true });
   }
@@ -637,6 +641,8 @@ test('missing fullScanAt forces a full scan on first interval tick', async () =>
     if (originalSharedDir === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
     else process.env.TOKEN_MONITOR_SHARED_DIR = originalSharedDir;
     if (handle) try { handle.stop(); } catch (_) {}
+    // stop() queues a final anchor write; let it land before removing its dir.
+    await handle?.whenIdle();
     delete require.cache[collectorPath];
     fs.rmSync(tmpShared, { recursive: true, force: true });
   }
@@ -699,6 +705,8 @@ test('unparseable fullScanAt forces a full scan on first interval tick', async (
     if (originalSharedDir === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
     else process.env.TOKEN_MONITOR_SHARED_DIR = originalSharedDir;
     if (handle) try { handle.stop(); } catch (_) {}
+    // stop() queues a final anchor write; let it land before removing its dir.
+    await handle?.whenIdle();
     delete require.cache[collectorPath];
     fs.rmSync(tmpShared, { recursive: true, force: true });
   }
@@ -771,6 +779,8 @@ test('WSL toggle off: persisted wslAnchor is not merged into warm previews', asy
     if (originalSharedDir === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
     else process.env.TOKEN_MONITOR_SHARED_DIR = originalSharedDir;
     if (handle) try { handle.stop(); } catch (_) {}
+    // stop() queues a final anchor write; let it land before removing its dir.
+    await handle?.whenIdle();
     delete require.cache[collectorPath];
     fs.rmSync(tmpShared, { recursive: true, force: true });
   }
@@ -1097,4 +1107,125 @@ for (const scenario of ['cross-client', 'antigravity', 'antigravity-disabled-ran
   assert.equal(updates.at(-1).month.totalTokens, 50, 'warm restart never reapplies an already counted delta');
   assert.equal(updates.at(-1).month.sessions['codex:historical'].t3ThreadId, unavailable ? undefined : 'app-thread');
   assert.deepEqual(JSON.parse(fs.readFileSync(file, 'utf8')), saved, 'refresh and restart preserve the migrated anchor and frozen baseline');
+});
+
+test('anchored watch ticks coalesce restart anchor writes and flush immediately on stop', async (t) => {
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-anchor-coalesce-'));
+  const previousShared = process.env.TOKEN_MONITOR_SHARED_DIR;
+  process.env.TOKEN_MONITOR_SHARED_DIR = shared;
+  const file = path.join(shared, 'collector-anchor.json');
+  const anchorWrites = [];
+  const writeFile = fs.promises.writeFile;
+  t.mock.method(fs.promises, 'writeFile', async (target, contents, opts) => {
+    if (typeof target === 'string' && target.startsWith(`${file}.`)) {
+      anchorWrites.push(JSON.parse(contents).t3Titles?.['claude:native'] || '');
+    }
+    return writeFile(target, contents, opts);
+  });
+
+  let title = 'Initial';
+  const updates = [];
+  let handle;
+  try {
+    handle = freshCollector().startCollector({
+      ...baseOptions,
+      homeDir: shared,
+      projectsEnabled: false,
+      watchEnabled: false,
+      intervalMs: 3600000,
+      wslScanEnabled: false,
+      sessionActivityPolling: false,
+      runTokscale: async () => ({
+        entries: [{ client: 'claude', sessionId: 'native', model: 'claude-opus', input: 10, output: 0, cost: 0 }]
+      }),
+      sessionMetadataDeps: {
+        sessionMetadataResolvers: new Map([['claude', () => new Map([['native', { title, t3Title: title, titleOnly: true }]])]])
+      },
+      onUpdate: (summary) => updates.push(summary)
+    });
+    await waitForCondition(() => updates.length === 1);
+    await handle.whenIdle();
+    assert.deepEqual(anchorWrites, ['Initial'], 'initial full scan writes anchor immediately');
+
+    // Burst of anchored watch-tick metadata updates must not flush immediately per tick.
+    title = 'Watch 1';
+    await handle.tick('watch:change:s1.jsonl', { todayOnly: true });
+    title = 'Watch 2';
+    await handle.tick('watch:change:s1.jsonl', { todayOnly: true });
+    await handle.whenIdle();
+    assert.deepEqual(anchorWrites, ['Initial'], 'watch-tick metadata updates coalesce instead of writing every tick');
+
+    // An explicit refresh flushes a pending watch-tick write even with no new metadata change.
+    await handle.tick('manual', { todayOnly: true });
+    await handle.whenIdle();
+    assert.deepEqual(anchorWrites, ['Initial', 'Watch 2'], 'explicit refresh flushes pending coalesced anchor');
+
+    // Graceful stop flushes the latest coalesced metadata before whenIdle resolves.
+    title = 'Watch 3';
+    await handle.tick('watch:change:s1.jsonl', { todayOnly: true });
+    assert.deepEqual(anchorWrites, ['Initial', 'Watch 2']);
+    handle.stop();
+    await handle.whenIdle();
+    assert.deepEqual(anchorWrites, ['Initial', 'Watch 2', 'Watch 3'], 'stop flushes one coalesced write with the latest state');
+    assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).t3Titles['claude:native'], 'Watch 3');
+  } finally {
+    handle?.stop();
+    await handle?.whenIdle();
+    if (previousShared === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
+    else process.env.TOKEN_MONITOR_SHARED_DIR = previousShared;
+    delete require.cache[collectorPath];
+    fs.rmSync(shared, { recursive: true, force: true });
+  }
+});
+
+test('restart reuse normalizes legacy disk-anchor aliases before warm transform replay', async () => {
+  const { createUsageTransform } = require('../../src/shared/usage/usageTransform');
+  const shared = fs.mkdtempSync(path.join(os.tmpdir(), 'tm-legacy-anchor-'));
+  const dateKey = localTodayKey();
+  const legacy = {
+    totalTokens: 75, costUsd: 0, clients: { 'lm-studio': 20, codex: 55 }, models: { qwen: 75 },
+    clientModels: { 'lm-studio': { qwen: 20 }, codex: { qwen: 55 } },
+    sessions: {
+      'lm-studio:s1': { client: 'lm-studio', sessionId: 's1', totalTokens: 20, costUsd: 0, models: { qwen: 20 } },
+      'codex:c1': { client: 'codex', sessionId: 'c1', totalTokens: 55, costUsd: 0, models: { qwen: 55 } }
+    }
+  };
+  fs.writeFileSync(path.join(shared, 'collector-anchor.json'), JSON.stringify({
+    dateKey, today: { totalTokens: 0, sessions: {} }, month: legacy, allTime: legacy, wslBundle: null,
+    calendarKey: collectionCalendarKey(), configFingerprint: configFingerprint('codex', '2024-01-01'),
+    fullScanAt: new Date(Date.now() - 300000).toISOString()
+  }));
+  const archive = {
+    version: 1,
+    clients: {
+      lmstudio: { capturedAt: new Date().toISOString(), day: dateKey, month: dateKey.slice(0, 7), periods: { allTime: { totalTokens: 100, costUsd: 0.6, models: { qwen: 100 }, modelCosts: { qwen: 0.6 }, sessions: { 'lmstudio:s1': { client: 'lmstudio', sessionId: 's1', totalTokens: 100, costUsd: 0.6, models: { qwen: 100 }, modelCosts: { qwen: 0.6 } } } } } },
+      claude: { capturedAt: new Date().toISOString(), day: dateKey, month: dateKey.slice(0, 7), periods: { allTime: { totalTokens: 10, costUsd: 0, models: { 'claude-sonnet': 10 }, sessions: {} } } }
+    }
+  };
+  const transform = createUsageTransform({ getSettings: () => ({ clients: 'codex', projectsEnabled: true, sessionUsageArchiveEnabled: false, archivedClientUsage: archive }) });
+  const prevShared = process.env.TOKEN_MONITOR_SHARED_DIR;
+  process.env.TOKEN_MONITOR_SHARED_DIR = shared;
+  let handle;
+  try {
+    const { startCollector } = freshCollector();
+    const updates = [];
+    let scans = 0;
+    handle = startCollector({
+      ...baseOptions, clients: 'codex', intervalMs: 60 * 60 * 1000, watchEnabled: false,
+      runTokscale: async () => { scans += 1; return { entries: [] }; },
+      onUpdate: (s) => updates.push(transform.transform(s))
+    });
+    await waitForCondition(() => updates.length === 1);
+    assert.equal(scans, 1);
+    assert.equal(updates[0].allTime.totalTokens, 85);
+    assert.equal(updates[0].allTime.costUsd, 0);
+    assert.ok(updates[0].allTime.sessions['lmstudio:s1'] && !updates[0].allTime.sessions['lm-studio:s1']);
+  } finally {
+    handle?.stop();
+    await handle?.whenIdle();
+    if (prevShared === undefined) delete process.env.TOKEN_MONITOR_SHARED_DIR;
+    else process.env.TOKEN_MONITOR_SHARED_DIR = prevShared;
+    delete require.cache[collectorPath];
+    fs.rmSync(shared, { recursive: true, force: true });
+  }
 });
