@@ -1081,6 +1081,7 @@ function antigravityAccountsForRenderer(...args) { return antigravityAccountServ
 function antigravityManagedAccountsForCollector(...args) { return antigravityAccountService().antigravityManagedAccountsForCollector(...args); }
 function persistAntigravityCredentialsRenewal(...args) { return antigravityAccountService().persistAntigravityCredentialsRenewal(...args); }
 function addAntigravityManagedAccount(...args) { return antigravityAccountService().addAntigravityManagedAccount(...args); }
+function openAntigravityLoginUrl(...args) { return antigravityAccountService().openAntigravityLoginUrl(...args); }
 function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccountService().cancelAntigravityManagedAccountLogin(...args); }
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
@@ -9731,11 +9732,21 @@ app.whenReady().then(() => {
   }
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());
-  ipcMain.handle('workbuddy:addAccount', (_event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm)));
+  ipcMain.handle('workbuddy:addAccount', (event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm, {
+    onStatus: (payload) => {
+      if (!event.sender.isDestroyed()) event.sender.send('workbuddy:loginStatus', payload);
+    }
+  })));
+  ipcMain.handle('workbuddy:openLoginUrl', () => workbuddyManagedAccountService?.openLoginUrl() || { ok: false, errorCode: 'NO_ACTIVE_LOGIN' });
   ipcMain.handle('workbuddy:cancelLogin', () => workbuddyManagedAccountService?.cancelLogin() || false);
   ipcMain.handle('workbuddy:removeAccount', (_event, id) => workbuddyAccountOperation((service) => service.removeAccount(id)));
   ipcMain.handle('workbuddy:setAccountEnabled', (_event, id, enabled) => workbuddyAccountOperation((service) => service.setAccountEnabled(id, enabled)));
-  ipcMain.handle('antigravity:addAccount', () => addAntigravityManagedAccount());
+  ipcMain.handle('antigravity:addAccount', (event) => addAntigravityManagedAccount({
+    onStatus: (payload) => {
+      if (!event.sender.isDestroyed()) event.sender.send('antigravity:loginStatus', payload);
+    }
+  }));
+  ipcMain.handle('antigravity:openLoginUrl', () => openAntigravityLoginUrl());
   ipcMain.handle('antigravity:cancelLogin', () => cancelAntigravityManagedAccountLogin());
   ipcMain.handle('antigravity:setAccountEnabled', (_event, id, enabled) => setAntigravityManagedAccountEnabled(id, enabled));
   ipcMain.handle('antigravity:removeAccount', (_event, id) => removeAntigravityManagedAccount(id));
@@ -9856,6 +9867,11 @@ app.whenReady().then(() => {
     copilotLoginFlowId = flowId;
     const sendStatus = (payload) => {
       if (copilotLoginController !== controller) return;
+      if (payload?.phase === 'authorize' || payload?.phase === 'polling') {
+        if (payload.verificationUrl) controller.verificationUrl = String(payload.verificationUrl);
+      } else if (payload?.phase === 'success' || payload?.phase === 'error') {
+        controller.verificationUrl = '';
+      }
       if (!event.sender.isDestroyed()) event.sender.send('copilot:loginStatus', { ...payload, flowId });
     };
     try {
@@ -9891,12 +9907,24 @@ app.whenReady().then(() => {
     const flowId = String(request?.flowId || '').trim();
     if (flowId && copilotLoginFlowId && flowId !== copilotLoginFlowId) return { ok: true };
     const controller = copilotLoginController;
+    if (controller) controller.verificationUrl = '';
     controller?.abort();
     if (copilotLoginController === controller) {
       copilotLoginController = null;
       copilotLoginFlowId = '';
     }
     return { ok: true };
+  });
+  ipcMain.handle('copilot:openLoginUrl', (_event, request = {}) => {
+    const flowId = String(request?.flowId || '').trim();
+    if (flowId && copilotLoginFlowId && flowId !== copilotLoginFlowId) {
+      return { ok: false, error: 'GitHub Copilot sign-in is no longer active.' };
+    }
+    const url = copilotLoginController?.signal?.aborted ? '' : copilotLoginController?.verificationUrl || '';
+    if (!url) return { ok: false, error: 'GitHub Copilot sign-in link is not ready.' };
+    return Promise.resolve(shell.openExternal(url))
+      .then(() => ({ ok: true }))
+      .catch((error) => ({ ok: false, error: error?.message || 'Could not open the sign-in link.' }));
   });
   ipcMain.on('window:minimize', (event) => {
     if (settings?.trayMode) {

@@ -135,3 +135,30 @@ test('abort stops uncooperative transport, uses sanitized code and starts no wor
     fetch: () => { calls++; } }), { code: 'CANCELED' });
   assert.equal(calls, 0);
 });
+
+test('WorkBuddy login emits validated URL before openExternal and continues polling when browser open fails with onAuthUrl', async () => {
+  const fake = fakeLogin('cn');
+  const events = [];
+  let emittedUrl = '';
+  const result = await runWorkbuddyOAuthLogin({
+    realm: 'cn',
+    fetch: fake.fetch,
+    pollIntervalMs: 0,
+    now: () => 1000,
+    onAuthUrl: (url) => { emittedUrl = url; events.push('onAuthUrl'); },
+    onBrowserOpenError: () => { events.push('onBrowserOpenError'); },
+    onAuthorized: () => { events.push('onAuthorized'); },
+    openExternal: async () => { events.push('openExternal'); throw new Error('browser missing'); }
+  });
+  assert.equal(emittedUrl, 'https://www.codebuddy.cn/login?state=private-state&platform=workbuddy&version=5.9.3');
+  assert.deepEqual(events, ['onAuthUrl', 'openExternal', 'onBrowserOpenError', 'onAuthorized']);
+  assert.equal(result.identity.userId, 'u1');
+
+  const withoutCallback = fakeLogin('cn');
+  await assert.rejects(runWorkbuddyOAuthLogin({
+    realm: 'cn',
+    fetch: withoutCallback.fetch,
+    pollIntervalMs: 0,
+    openExternal: async () => { throw new Error('browser missing'); }
+  }), { code: 'BROWSER_UNAVAILABLE' });
+});

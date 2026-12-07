@@ -24,6 +24,7 @@ test('Codex account login exposes browser, copy, and cancel controls', () => {
   const details = html.match(/<div id="codexSettingsDetails"[\s\S]*?<div id="codexAccountErrorMessage" class="settings-note error hidden" role="alert"><\/div>/)?.[0] || '';
 
   assert.match(details, /<button id="codexCancelLoginButton"[\s\S]*class="hidden"[\s\S]*data-i18n="settings\.common\.cancel">/);
+  assert.match(details, /<div id="codexLoginUrlRow" class="oauth-login-url-row hidden">[\s\S]*<input id="codexLoginUrlInput"[^>]*readonly/);
   assert.match(details, /<div id="codexLoginUrlActions" class="settings-actions hidden">[\s\S]*codexOpenLoginUrlButton[\s\S]*codexCopyLoginUrlButton[\s\S]*codexCancelLoginButton/);
   assert.match(details, /<button id="codexOpenLoginUrlButton"[\s\S]*data-i18n="settings\.codex\.openLoginUrl">/);
   assert.match(details, /<button id="codexCopyLoginUrlButton"[\s\S]*data-i18n="settings\.codex\.copyLoginUrl">/);
@@ -184,4 +185,77 @@ test('Codex login renderer ignores stale flows and exposes explicit URL actions'
   assert.match(setup, /isCurrentCodexSignInFlow\(status\.flowId\)/);
   assert.match(setup, /window\.tokenMonitor\.openExternal\(state\.codexLoginUrl\)/);
   assert.match(setup, /copyToClipboard\(state\.codexLoginUrl, codexCopyUrlButton\)/);
+});
+
+test('Codex login owner displays the copyable URL and clears it during workspace selection', async () => {
+  const { createDocument } = require('./accountOwnerDom.fixture.cjs');
+  const { create } = require('../../src/electron/renderer/limits/providerOwners/codex');
+  const legacyList = require('../../src/electron/renderer/limits/legacyAccountList');
+  const accountShellApi = require('../../src/electron/renderer/limits/accountShell');
+  const document = createDocument();
+  const ids = [
+    'codexSettingsToggle', 'codexAccountStatus', 'codexAccountList', 'codexAccountErrorMessage',
+    'codexAccountSwitchError', 'codexAccountDescription', 'codexAddAccountButton',
+    'codexCancelLoginButton', 'codexOpenLoginUrlButton', 'codexCopyLoginUrlButton',
+    'codexLoginStatus', 'codexWorkspaceSelection', 'codexWorkspaceSelect',
+    'codexConfirmWorkspaceButton', 'codexLoginUrlRow', 'codexLoginUrlInput',
+    'codexLoginUrlActions', 'codexLoginDetails', 'codexLoginOutput'
+  ];
+  const nodes = Object.fromEntries(ids.map((id) => {
+    const node = document.createElement(id.endsWith('Input') ? 'input' : id.endsWith('Button') ? 'button' : 'div');
+    node.id = id;
+    document.root.append(node);
+    return [id, node];
+  }));
+  let statusListener;
+  let finishAdd;
+  const copied = [];
+  const owner = create({
+    document,
+    initial: { codexWorkspaceChoices: [] },
+    getSettings: () => ({ codexManagedAccounts: [] }),
+    getAccountContext: () => ({ settings: {} }),
+    getActiveAccount: () => null,
+    accountControl: { stateSignature: () => ['', false, ''] },
+    preserveScroll: fn => fn(),
+    localProviderStatuses: () => [],
+    setAccountGroupExpanded() {},
+    accountShellApi,
+    t: key => key,
+    isSettingsSurfaceVisible: () => true,
+    renderSettingsSummaries() {},
+    refreshStats: async () => {},
+    copyToClipboard: (text, button) => { copied.push([text, button.id]); return true; },
+    window: {
+      TokenMonitorLegacyAccountList: legacyList,
+      tokenMonitor: {
+        openExternal: async () => ({ ok: true }),
+        codex: {
+          accounts: async () => [],
+          onLoginStatus: (cb) => { statusListener = cb; },
+          addAccount: () => new Promise((resolve) => { finishAdd = resolve; }),
+          cancelLogin: async () => ({ ok: true, cancelled: true }),
+          selectWorkspace: async () => ({ ok: true })
+        }
+      }
+    }
+  });
+  owner.setup();
+  const pending = owner.startCodexLogin();
+  const flowId = owner.state.codexSignInFlowId;
+  const url = 'https://auth.openai.com/oauth/authorize?client_id=test&state=abc';
+  statusListener({ flowId, phase: 'output', text: `Open ${url}\n`, loginUrl: url });
+  assert.equal(nodes.codexLoginUrlRow.classList.contains('hidden'), false);
+  assert.equal(nodes.codexLoginUrlInput.value, url);
+  nodes.codexLoginUrlInput.click();
+  assert.equal(nodes.codexLoginUrlInput.selectionEnd, url.length);
+  await nodes.codexCopyLoginUrlButton.click();
+  assert.deepEqual(copied, [[url, 'codexCopyLoginUrlButton']]);
+
+  statusListener({ flowId, phase: 'workspaceSelection', workspaces: [{ id: 'w1', workspaceKind: 'personal' }] });
+  assert.equal(nodes.codexLoginUrlRow.classList.contains('hidden'), true);
+  assert.equal(nodes.codexLoginUrlInput.value, '');
+
+  finishAdd({ ok: false, outcome: 'cancelled', flowId });
+  await pending;
 });

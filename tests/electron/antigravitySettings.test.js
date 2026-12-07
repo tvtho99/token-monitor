@@ -33,6 +33,11 @@ test('Antigravity settings keep quota account IPC separate from local AGY switch
   assert.doesNotMatch(html, /id="antigravityAccountEmpty"/);
   assert.match(html, /id="antigravityAddAccountButton"/);
   assert.match(html, /id="antigravityCancelLoginButton"/);
+  assert.match(html, /id="antigravityLoginUrlRow"/);
+  assert.match(html, /id="antigravityLoginUrlInput"[^>]*readonly/);
+  assert.match(html, /id="antigravityLoginUrlActions"/);
+  assert.match(html, /id="antigravityOpenLoginUrlButton"/);
+  assert.match(html, /id="antigravityCopyLoginUrlButton"/);
   assert.doesNotMatch(html, /settings\.antigravity\.(?:description|localAccountNote)/);
   assert.match(app, /function renderAntigravityStatus\(\)/);
   assert.match(app, /t\('settings\.antigravity\.notConfigured'\)/);
@@ -57,7 +62,9 @@ test('Antigravity settings keep quota account IPC separate from local AGY switch
   assert.match(html, /id="agySwitcherPanel"/);
   assert.match(preload, /ipcRenderer\.invoke\('agy-switcher:run', command, input\)/);
   assert.match(preload, /addAccount: \(\) => ipcRenderer\.invoke\('antigravity:addAccount'\)/);
+  assert.match(preload, /openLoginUrl: \(\) => ipcRenderer\.invoke\('antigravity:openLoginUrl'\)/);
   assert.match(preload, /cancelLogin: \(\) => ipcRenderer\.invoke\('antigravity:cancelLogin'\)/);
+  assert.match(preload, /ipcRenderer\.on\('antigravity:loginStatus', handler\)/);
 });
 
 test('Antigravity OAuth credentials remain in the main-process credential store', () => {
@@ -85,7 +92,7 @@ test('Antigravity OAuth credentials remain in the main-process credential store'
 test('Antigravity account mutations rely on centralized settings rollback', () => {
   const main = readAccountOwnersAndMain();
   const antigravityHandlers = main.slice(
-    main.indexOf('async function addAntigravityManagedAccount()'),
+    main.indexOf('async function addAntigravityManagedAccount('),
     main.indexOf('function normalizeMimoManagedAccounts(value)')
   );
 
@@ -479,4 +486,151 @@ test('Antigravity settings use the device-specific key to rename and reorder the
 
   settings.antigravityQuotaSource = 'oauth';
   assert.deepEqual(list.localAccounts(), []);
+});
+
+test('Antigravity account service exposes transient login status and opens only the active login URL', async () => {
+  const { createAntigravityAccountService } = require('../../src/electron/providers/antigravity/accountService');
+  const opened = [];
+  const statuses = [];
+  let release;
+  let hooks;
+  let accounts = [];
+  let savedCredential = null;
+  const service = createAntigravityAccountService({
+    getAntigravityManagedAccounts: () => accounts,
+    setAntigravityManagedAccounts: (value) => { accounts = value; },
+    getCredentialStore: () => ({
+      readAntigravityCredential: () => savedCredential,
+      writeAntigravityCredential: (_id, value) => { savedCredential = value; return true; }
+    }),
+    electronLimitsFetch: () => async () => {},
+    openExternal: async (url) => { opened.push(url); },
+    oauthLogin: async (options) => {
+      hooks = options;
+      options.onAuthUrl('https://accounts.google.com/o/oauth2/v2/auth?state=fixture');
+      options.onBrowserOpenError(new Error('no browser'));
+      await new Promise((resolve) => { release = resolve; });
+      options.onAuthorized();
+      return {
+        identity: { email: 'user@example.com', name: 'User' },
+        credential: { accessToken: 'a', refreshToken: 'r' }
+      };
+    },
+    saveSettings() {},
+    pushSettingsToRenderer() {},
+    sendAntigravityAccountsPush() {},
+    queueLimitInvalidation: async () => {}
+  });
+  assert.deepEqual(await service.openAntigravityLoginUrl(), { ok: false, errorCode: 'noActiveLogin' });
+  const pending = service.addAntigravityManagedAccount({ onStatus: (payload) => statuses.push(payload) });
+  await new Promise(setImmediate);
+  assert.ok(hooks);
+  assert.deepEqual(statuses, [
+    { phase: 'authorize', loginUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=fixture' },
+    { phase: 'authorize', loginUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=fixture', browserOpenFailed: true }
+  ]);
+  assert.deepEqual(await service.openAntigravityLoginUrl(), { ok: true });
+  assert.deepEqual(opened, ['https://accounts.google.com/o/oauth2/v2/auth?state=fixture']);
+  release();
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.deepEqual(statuses.at(-1), { phase: 'exchanging' });
+  assert.deepEqual(await service.openAntigravityLoginUrl(), { ok: false, errorCode: 'noActiveLogin' });
+});
+
+test('Antigravity owner renders copyable OAuth URL, handles open/copy actions, and clears on exchanging', async () => {
+  const { createDocument } = require('./accountOwnerDom.fixture.cjs');
+  const { create } = require('../../src/electron/renderer/limits/providerOwners/antigravity');
+  const legacyList = require('../../src/electron/renderer/limits/legacyAccountList');
+  const accountShellApi = require('../../src/electron/renderer/limits/accountShell');
+  const document = createDocument();
+  const ids = [
+    'antigravitySettingsToggle', 'antigravityAccountStatus', 'antigravityAccountList',
+    'antigravityAccountErrorMessage', 'antigravityLoginStatus', 'antigravityAddAccountButton',
+    'antigravityCancelLoginButton', 'antigravityLoginUrlRow', 'antigravityLoginUrlInput',
+    'antigravityLoginUrlActions', 'antigravityOpenLoginUrlButton', 'antigravityCopyLoginUrlButton'
+  ];
+  const nodes = Object.fromEntries(ids.map((id) => {
+    const node = document.createElement(id.endsWith('Input') ? 'input' : id.endsWith('Button') ? 'button' : 'div');
+    node.id = id;
+    document.root.append(node);
+    return [id, node];
+  }));
+  let statusListener;
+  let finishAdd;
+  const copied = [];
+  let openCalls = 0;
+  let openResult = { ok: false, error: 'open failed' };
+  const settings = { antigravityQuotaSource: 'auto', antigravityManagedAccounts: [] };
+  const owner = create({
+    document,
+    initial: {},
+    getSettings: () => settings,
+    getAccountContext: () => ({ settings }),
+    preserveScroll: fn => fn(),
+    localProviderStatuses: () => [],
+    strictLocalProviderStatuses: () => [],
+    setAccountGroupExpanded() {},
+    isSettingsSurfaceVisible: () => true,
+    accountShellApi,
+    t: key => key,
+    renderSettingsSummaries() {},
+    refreshStats: async () => {},
+    copyToClipboard: (text, button) => { copied.push([text, button.id]); return true; },
+    window: {
+      TokenMonitorLegacyAccountList: legacyList,
+      tokenMonitor: {
+        antigravity: {
+          accounts: async () => [],
+          onAccounts() {},
+          onLoginStatus: (cb) => { statusListener = cb; },
+          addAccount: () => new Promise((resolve) => { finishAdd = resolve; }),
+          openLoginUrl: async () => { openCalls += 1; return openResult; },
+          cancelLogin: async () => true
+        }
+      }
+    }
+  });
+  owner.setup();
+  await new Promise(setImmediate);
+
+  // Stale status while idle is ignored.
+  statusListener({ phase: 'authorize', loginUrl: 'https://accounts.google.com/o/oauth2/v2/auth?state=stale' });
+  assert.equal(nodes.antigravityLoginUrlInput.value, '');
+  assert.equal(nodes.antigravityLoginUrlRow.classList.contains('hidden'), true);
+
+  const pending = owner.startAntigravityLogin();
+  const activeUrl = 'https://accounts.google.com/o/oauth2/v2/auth?state=live';
+  statusListener({ phase: 'authorize', loginUrl: activeUrl, browserOpenFailed: true });
+  assert.equal(nodes.antigravityLoginUrlRow.classList.contains('hidden'), false);
+  assert.equal(nodes.antigravityLoginUrlActions.classList.contains('hidden'), false);
+  assert.equal(nodes.antigravityLoginUrlInput.value, activeUrl);
+  assert.equal(nodes.antigravityAccountErrorMessage.textContent, 'settings.common.openLoginUrlFailed');
+
+  nodes.antigravityLoginUrlInput.click();
+  assert.equal(nodes.antigravityLoginUrlInput.selectionStart, 0);
+  assert.equal(nodes.antigravityLoginUrlInput.selectionEnd, activeUrl.length);
+
+  await nodes.antigravityCopyLoginUrlButton.click();
+  assert.deepEqual(copied, [[activeUrl, 'antigravityCopyLoginUrlButton']]);
+
+  await nodes.antigravityOpenLoginUrlButton.click();
+  assert.equal(openCalls, 1);
+  assert.equal(nodes.antigravityAccountErrorMessage.textContent, 'open failed');
+
+  openResult = { ok: true };
+  owner.state.antigravityAccountError = 'settings.common.openLoginUrlFailed';
+  await nodes.antigravityOpenLoginUrlButton.click();
+  assert.equal(openCalls, 2);
+  assert.equal(nodes.antigravityAccountErrorMessage.textContent, '');
+
+  statusListener({ phase: 'authorize', loginUrl: activeUrl, browserOpenFailed: true });
+  statusListener({ phase: 'exchanging' });
+  assert.equal(nodes.antigravityLoginUrlRow.classList.contains('hidden'), true);
+  assert.equal(nodes.antigravityLoginUrlInput.value, '');
+  assert.equal(nodes.antigravityAccountErrorMessage.textContent, '');
+
+  finishAdd({ ok: true, accounts: [] });
+  await pending;
+  assert.equal(owner.state.antigravityLoginUrl, '');
 });

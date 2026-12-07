@@ -442,6 +442,7 @@
           let flowId;
           let unsubscribe;
           let activeCode = '';
+          let activeUrl = '';
           let copiedToClipboard = true;
           const loginStatus = make('div', 'slot-login-status hidden');
           loginStatus.setAttribute('role', 'status');
@@ -476,9 +477,54 @@
           const copyButton = button(t(`settings.${form.id}.copyCode`), () => copyCode(activeCode));
           copyButton.className = 'slot-login-copy';
           codeRow.append(code, copyButton);
+          const urlRow = make('div', 'slot-login-url-row');
+          const urlInput = make('input', 'credential-input oauth-login-url-input slot-login-url-input');
+          urlInput.type = 'text';
+          urlInput.readOnly = true;
+          urlInput.spellcheck = false;
+          urlInput.autocomplete = 'off';
+          urlInput.dataset.i18nAriaLabel = 'settings.common.loginUrlLabel';
+          urlInput.setAttribute('aria-label', t('settings.common.loginUrlLabel'));
+          urlInput.addEventListener('focus', () => urlInput.select?.());
+          urlInput.addEventListener('click', () => urlInput.select?.());
+          urlRow.append(urlInput);
+          const urlActions = make('div', 'settings-actions slot-login-url-actions');
+          const openUrlButton = localized(button(t('settings.common.openLoginUrl'), async () => {
+            if (!activeUrl) return;
+            const current = flowId;
+            let result;
+            try {
+              result = typeof loginAction.openLoginUrl === 'function'
+                ? await loginAction.openLoginUrl({ flowId })
+                : await openExternal?.(activeUrl);
+            } catch (error) {
+              result = { ok: false, error: error?.message };
+            }
+            if (flowId !== current || !verdict.isConnected) return;
+            if (result?.ok === false) {
+              verdict.textContent = result.error || t('settings.common.openLoginUrlFailed');
+            } else if (verdict.textContent === t('settings.common.openLoginUrlFailed')) {
+              verdict.textContent = '';
+            }
+          }), 'settings.common.openLoginUrl');
+          const copyUrlButton = localized(button(t('settings.common.copyLoginUrl'), async () => {
+            if (!activeUrl) return;
+            try {
+              if (typeof copyToClipboard === 'function') {
+                await copyToClipboard(activeUrl, copyUrlButton);
+                return;
+              }
+              const clipboard = document.defaultView?.navigator?.clipboard;
+              if (typeof clipboard?.writeText === 'function') await clipboard.writeText(activeUrl);
+            } catch (_) {}
+          }), 'settings.common.copyLoginUrl');
+          copyUrlButton.className = 'slot-login-copy-url';
+          urlActions.append(openUrlButton, copyUrlButton);
           const pollingNote = make('div', 'settings-note', t(`settings.${form.id}.polling`));
           const clearLoginStatus = () => {
             activeCode = '';
+            activeUrl = '';
+            urlInput.value = '';
             copiedToClipboard = true;
             copyResult = undefined;
             loginStatus.replaceChildren();
@@ -491,13 +537,35 @@
               return;
             }
             if (status.userCode) activeCode = String(status.userCode);
+            if (status.verificationUrl) activeUrl = String(status.verificationUrl);
             if (typeof status.copiedToClipboard === 'boolean') copiedToClipboard = status.copiedToClipboard;
+            if (status.browserOpenFailed) {
+              verdict.textContent = t('settings.common.openLoginUrlFailed');
+            }
             if ((status.phase === 'authorize' || status.phase === 'polling') && activeCode) {
               if (code.textContent !== activeCode) code.textContent = activeCode;
               updateCopyGuide();
               if (!codeRow.isConnected) loginStatus.replaceChildren(codeRow, copyGuide);
+              if (activeUrl) {
+                if (urlInput.value !== activeUrl) urlInput.value = activeUrl;
+                if (!urlRow.isConnected) {
+                  if (pollingNote.isConnected) loginStatus.insertBefore(urlRow, pollingNote);
+                  else loginStatus.append(urlRow);
+                }
+                if (!urlActions.isConnected) {
+                  if (pollingNote.isConnected) loginStatus.insertBefore(urlActions, pollingNote);
+                  else loginStatus.append(urlActions);
+                }
+              }
               if (status.phase === 'polling' && !pollingNote.isConnected) loginStatus.append(pollingNote);
             } else {
+              if (status.phase === 'success') {
+                activeUrl = '';
+                urlInput.value = '';
+                if (verdict.textContent === t('settings.common.openLoginUrlFailed')) {
+                  verdict.textContent = '';
+                }
+              }
               let key = 'polling';
               if (status.phase === 'requesting') key = 'loginStarting';
               if (status.phase === 'success') key = 'loginSuccess';

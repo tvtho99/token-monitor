@@ -124,3 +124,76 @@ test('Antigravity OAuth callback says sign-in was received before account persis
   assert.match(page, /Return to Token Monitor to finish connecting this account/);
   assert.doesNotMatch(page, /account connected/);
 });
+
+test('Antigravity OAuth login publishes auth URL before opening browser and survives openExternal failure', async () => {
+  const events = [];
+  let emittedUrl = '';
+  let completeCallback;
+  const callbackReady = new Promise((resolve) => { completeCallback = resolve; });
+  const pending = runAntigravityOAuthLogin({
+    client: { clientId: 'client', clientSecret: 'secret' },
+    timeoutMs: 5000,
+    onAuthUrl: (url) => {
+      emittedUrl = url;
+      events.push('onAuthUrl');
+    },
+    onBrowserOpenError: () => {
+      events.push('onBrowserOpenError');
+      completeCallback();
+    },
+    onAuthorized: () => {
+      events.push('onAuthorized');
+    },
+    openExternal: async () => {
+      events.push('openExternal');
+      throw new Error('no default browser');
+    },
+    fetch: async (url) => {
+      if (String(url).includes('/token')) {
+        return response(200, { access_token: 'access', refresh_token: 'refresh', expires_in: 3600 });
+      }
+      if (String(url).includes('/userinfo')) {
+        return response(200, { email: 'manual@example.com', name: 'Manual' });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    }
+  });
+  await callbackReady;
+  const auth = new URL(emittedUrl);
+  assert.equal(auth.origin, 'https://accounts.google.com');
+  const redirect = new URL(auth.searchParams.get('redirect_uri'));
+  redirect.searchParams.set('state', auth.searchParams.get('state'));
+  redirect.searchParams.set('code', 'manual-code');
+  assert.equal((await fetch(redirect)).status, 200);
+  const result = await pending;
+  assert.equal(result.identity.email, 'manual@example.com');
+  assert.deepEqual(events, ['onAuthUrl', 'openExternal', 'onBrowserOpenError', 'onAuthorized']);
+});
+
+test('Antigravity OAuth login supports openBrowser: false without requiring openExternal', async () => {
+  let emittedUrl = '';
+  const result = await runAntigravityOAuthLogin({
+    client: { clientId: 'client', clientSecret: 'secret' },
+    timeoutMs: 5000,
+    openBrowser: false,
+    onAuthUrl: (url) => {
+      emittedUrl = url;
+      const auth = new URL(url);
+      const redirect = new URL(auth.searchParams.get('redirect_uri'));
+      redirect.searchParams.set('state', auth.searchParams.get('state'));
+      redirect.searchParams.set('code', 'copy-paste-code');
+      void fetch(redirect);
+    },
+    fetch: async (url) => {
+      if (String(url).includes('/token')) {
+        return response(200, { access_token: 'access', refresh_token: 'refresh', expires_in: 3600 });
+      }
+      if (String(url).includes('/userinfo')) {
+        return response(200, { email: 'other@example.com', name: 'Other' });
+      }
+      throw new Error(`Unexpected URL ${url}`);
+    }
+  });
+  assert.ok(emittedUrl.startsWith('https://accounts.google.com/o/oauth2/v2/auth?'));
+  assert.equal(result.identity.email, 'other@example.com');
+});

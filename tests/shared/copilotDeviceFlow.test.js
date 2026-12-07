@@ -196,8 +196,10 @@ test('runCopilotDeviceFlowLogin opens the browser and reports status phases', as
 
 test('runCopilotDeviceFlowLogin rejects unexpected verification URLs', async () => {
   const opened = [];
+  const statuses = [];
+  const copied = [];
   await assert.rejects(
-    () => runCopilotDeviceFlowLogin({}, {
+    () => runCopilotDeviceFlowLogin({ onStatus: (status) => statuses.push(status) }, {
       fetch: async (url) => {
         if (String(url).endsWith('/login/device/code')) {
           return {
@@ -214,11 +216,40 @@ test('runCopilotDeviceFlowLogin rejects unexpected verification URLs', async () 
         }
         throw new Error(`unexpected fetch url: ${url}`);
       },
+      copyToClipboard: async (code) => { copied.push(code); },
       openExternal: async (url) => { opened.push(url); }
     }),
     /unexpected verification URL/i
   );
   assert.deepEqual(opened, []);
+  assert.deepEqual(copied, []);
+  assert.deepEqual(statuses.map((entry) => entry.phase), ['requesting']);
+});
+
+test('runCopilotDeviceFlowLogin keeps polling with browserOpenFailed when openExternal rejects', async () => {
+  const statuses = [];
+  const result = await runCopilotDeviceFlowLogin({
+    onStatus: (status) => statuses.push(status)
+  }, {
+    fetch: async (url) => {
+      if (String(url).endsWith('/login/device/code')) {
+        return {
+          ok: true,
+          json: async () => ({
+            device_code: 'device-1',
+            user_code: 'WXYZ-5678',
+            verification_uri: 'https://github.com/login/device',
+            expires_in: 60,
+            interval: 0
+          })
+        };
+      }
+      return { ok: true, json: async () => ({ access_token: 'gho_manual' }) };
+    },
+    openExternal: async () => { throw new Error('browser unavailable'); }
+  });
+  assert.deepEqual(result, { ok: true, accessToken: 'gho_manual' });
+  assert.equal(statuses.find((entry) => entry.phase === 'polling')?.browserOpenFailed, true);
 });
 
 test('copilotLoginErrorMessage maps common device-flow failures', () => {

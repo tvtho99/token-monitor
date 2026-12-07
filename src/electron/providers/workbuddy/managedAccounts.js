@@ -59,21 +59,58 @@ function createWorkbuddyManagedAccounts({ getAccounts, setAccounts, saveSettings
 
   function cancelLogin() {
     const active = login !== null && !login.controller.signal.aborted;
+    if (login) login.loginUrl = '';
     login?.controller.abort();
     login = null;
     return active;
   }
 
-  async function addAccount(realm) {
+  async function openLoginUrl() {
+    const active = login;
+    if (!active || active.controller.signal.aborted || !active.loginUrl) {
+      return { ok: false, errorCode: 'NO_ACTIVE_LOGIN' };
+    }
+    try {
+      await boundedOperation(() => openExternal(active.loginUrl), {
+        signal: active.controller.signal,
+        timeoutMs: 15_000
+      });
+      return { ok: true };
+    } catch (_) {
+      return { ok: false, errorCode: 'BROWSER_UNAVAILABLE' };
+    }
+  }
+
+  async function addAccount(realm, options = {}) {
     cancelLogin();
     const startingAccounts = accounts();
     const startingGenerations = new Map(startingAccounts.map((account) => [account.id, generation(account.id)]));
-    const attempt = { controller: new AbortController() };
+    const attempt = { controller: new AbortController(), loginUrl: '' };
+    const onStatus = typeof options?.onStatus === 'function' ? options.onStatus : null;
+    const emitStatus = (payload) => {
+      if (login !== attempt || attempt.controller.signal.aborted) return;
+      try { onStatus?.(payload); } catch (_) {}
+    };
     login = attempt;
     try {
       const { credential, identity } = await runWorkbuddyOAuthLogin({
         realm, fetch: realm === 'cn' ? chinaAuthFetch : fetch,
-        openExternal, signal: attempt.controller.signal, now
+        openExternal,
+        onAuthUrl: (loginUrl) => {
+          if (login !== attempt || attempt.controller.signal.aborted) return;
+          attempt.loginUrl = loginUrl;
+          emitStatus({ phase: 'authorize', loginUrl });
+        },
+        onBrowserOpenError: () => {
+          if (login !== attempt || attempt.controller.signal.aborted) return;
+          emitStatus({ phase: 'authorize', loginUrl: attempt.loginUrl, browserOpenFailed: true });
+        },
+        onAuthorized: () => {
+          if (login !== attempt || attempt.controller.signal.aborted) return;
+          attempt.loginUrl = '';
+          emitStatus({ phase: 'exchanging' });
+        },
+        signal: attempt.controller.signal, now
       });
       return await serialize(async () => {
         if (login !== attempt || attempt.controller.signal.aborted) throw authError('CANCELED');
@@ -99,7 +136,12 @@ function createWorkbuddyManagedAccounts({ getAccounts, setAccounts, saveSettings
         'RATE_LIMITED', 'NETWORK_UNAVAILABLE', 'INVALID_RESPONSE', 'TRANSPORT_UNAVAILABLE',
         'BROWSER_UNAVAILABLE', 'LOGIN_FAILED', 'PERSISTENCE_FAILED', 'ROLLBACK_FAILED', 'SUPERSEDED']);
       return { ok: false, accounts: accounts(), errorCode: allowed.has(error?.code) ? error.code : 'LOGIN_FAILED' };
-    } finally { if (login === attempt) login = null; }
+    } finally {
+      if (login === attempt) {
+        attempt.loginUrl = '';
+        login = null;
+      }
+    }
   }
 
   async function mutateAccount(id, enabled) {
@@ -189,7 +231,7 @@ function createWorkbuddyManagedAccounts({ getAccounts, setAccounts, saveSettings
     }
   }
 
-  return { accounts, addAccount, cancelLogin,
+  return { accounts, addAccount, openLoginUrl, cancelLogin,
     removeAccount: (id) => mutateAccount(id),
     setAccountEnabled: (id, enabled) => typeof enabled === 'boolean'
       ? mutateAccount(id, enabled) : Promise.resolve({ ok: false, accounts: accounts(), errorCode: 'INVALID_ENABLED' }),

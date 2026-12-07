@@ -204,6 +204,9 @@ async function runCopilotDeviceFlowLogin(options = {}, deps = {}) {
 
   onStatus({ phase: 'requesting' });
   const deviceCode = await requestDeviceCode(enterpriseHost, flowDeps);
+  if (!isAllowedVerificationUrl(deviceCode.verificationUrl, enterpriseHost)) {
+    throw errorWithStatus('unavailable', 'GitHub returned an unexpected verification URL');
+  }
 
   let copiedToClipboard = false;
   if (typeof deps.copyToClipboard === 'function') {
@@ -221,18 +224,23 @@ async function runCopilotDeviceFlowLogin(options = {}, deps = {}) {
     copiedToClipboard
   });
 
+  let browserOpenFailed = false;
   if (options.openBrowser !== false && typeof deps.openExternal === 'function') {
-    if (!isAllowedVerificationUrl(deviceCode.verificationUrl, enterpriseHost)) {
-      throw errorWithStatus('unavailable', 'GitHub returned an unexpected verification URL');
+    try {
+      await deps.openExternal(deviceCode.verificationUrl);
+    } catch (error) {
+      if (flowDeps.signal?.aborted) throw errorWithStatus('cancelled', 'Sign-in cancelled');
+      if (typeof options.onStatus !== 'function') throw error;
+      browserOpenFailed = true;
     }
-    await deps.openExternal(deviceCode.verificationUrl);
   }
 
   onStatus({
     phase: 'polling',
     userCode: deviceCode.userCode,
     verificationUrl: deviceCode.verificationUrl,
-    copiedToClipboard
+    copiedToClipboard,
+    ...(browserOpenFailed ? { browserOpenFailed: true } : {})
   });
   const accessToken = await pollForAccessToken(deviceCode, enterpriseHost, flowDeps);
   onStatus({ phase: 'success', userCode: deviceCode.userCode });

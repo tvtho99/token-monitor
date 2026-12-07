@@ -31,7 +31,7 @@ async function runAntigravityOAuthLogin(options = {}) {
       'Antigravity OAuth is unavailable in this build. Update Token Monitor or configure ANTIGRAVITY_OAUTH_CLIENT_ID and ANTIGRAVITY_OAUTH_CLIENT_SECRET.'
     );
   }
-  if (typeof options.openExternal !== 'function') throw new TypeError('openExternal is required');
+  if (options.openBrowser !== false && typeof options.openExternal !== 'function') throw new TypeError('openExternal is required');
   const state = crypto.randomBytes(32).toString('base64url');
   const { codeVerifier, codeChallenge } = antigravityOAuth.generatePkce();
   const controller = new AbortController();
@@ -101,13 +101,28 @@ async function runAntigravityOAuthLogin(options = {}) {
     const address = server.address();
     if (!address || typeof address === 'string') throw loginError('CALLBACK_UNAVAILABLE', 'Could not start the Google sign-in callback');
     const redirectUri = `http://127.0.0.1:${address.port}/oauth-callback`;
-    await options.openExternal(antigravityOAuth.authorizationUrl({
+    const authUrl = antigravityOAuth.authorizationUrl({
       clientId: client.clientId,
       redirectUri,
       state,
       codeChallenge
-    }));
+    });
+    if (typeof options.onAuthUrl === 'function') {
+      try { options.onAuthUrl(authUrl); } catch (_) {}
+    }
+    if (options.openBrowser !== false) {
+      try {
+        await options.openExternal(authUrl);
+      } catch (error) {
+        if (signal.aborted) throw signal.reason || loginError('CANCELLED', 'Google sign-in cancelled');
+        if (typeof options.onAuthUrl !== 'function') throw error;
+        try { options.onBrowserOpenError?.(error); } catch (_) {}
+      }
+    }
     const code = await callback;
+    if (typeof options.onAuthorized === 'function') {
+      try { options.onAuthorized(); } catch (_) {}
+    }
     const credential = await antigravityOAuth.exchangeAuthorizationCode({
       code,
       client,

@@ -11,6 +11,7 @@ const crypto = require('node:crypto');
 function createAntigravityAccountService(deps) {
   const { getAntigravityManagedAccounts, getCredentialStore, electronLimitsFetch, openExternal, setAntigravityManagedAccounts, saveSettings, pushSettingsToRenderer, sendAntigravityAccountsPush, queueLimitInvalidation, slotPersistence, env = process.env, oauthLogin = runAntigravityOAuthLogin } = deps;
   let antigravityOAuthLoginController = null;
+  let activeLoginUrl = '';
   const generations = new Map();
   const retire = id => generations.set(id, (generations.get(id) || 0) + 1);
   function normalizeAntigravityManagedAccounts(value) {
@@ -66,10 +67,16 @@ function createAntigravityAccountService(deps) {
     return writeAntigravityCredential(accountId, credentials);
   }
 
-  async function addAntigravityManagedAccount() {
+  async function addAntigravityManagedAccount(options = {}) {
     if (antigravityOAuthLoginController) return { ok: false, errorCode: 'loginInProgress' };
     const controller = new AbortController();
     antigravityOAuthLoginController = controller;
+    activeLoginUrl = '';
+    const onStatus = typeof options?.onStatus === 'function' ? options.onStatus : null;
+    const emitStatus = (payload) => {
+      if (antigravityOAuthLoginController !== controller || controller.signal.aborted) return;
+      try { onStatus?.(payload); } catch (_) {}
+    };
     const startingAccounts = antigravityAccountsForRenderer();
     const startingGenerations = new Map(generations);
     try {
@@ -77,6 +84,20 @@ function createAntigravityAccountService(deps) {
         env: env,
         fetch: electronLimitsFetch(),
         openExternal: (url) => openExternal(url),
+        onAuthUrl: (loginUrl) => {
+          if (antigravityOAuthLoginController !== controller || controller.signal.aborted) return;
+          activeLoginUrl = loginUrl;
+          emitStatus({ phase: 'authorize', loginUrl });
+        },
+        onBrowserOpenError: () => {
+          if (antigravityOAuthLoginController !== controller || controller.signal.aborted) return;
+          emitStatus({ phase: 'authorize', loginUrl: activeLoginUrl, browserOpenFailed: true });
+        },
+        onAuthorized: () => {
+          if (antigravityOAuthLoginController !== controller || controller.signal.aborted) return;
+          activeLoginUrl = '';
+          emitStatus({ phase: 'exchanging' });
+        },
         signal: controller.signal,
         logger: (message) => console.log(`[antigravity-oauth] ${message}`)
       });
@@ -141,12 +162,28 @@ function createAntigravityAccountService(deps) {
         error: cancelled ? '' : String(error?.message || error)
       };
     } finally {
-      if (antigravityOAuthLoginController === controller) antigravityOAuthLoginController = null;
+      if (antigravityOAuthLoginController === controller) {
+        antigravityOAuthLoginController = null;
+        activeLoginUrl = '';
+      }
+    }
+  }
+
+  async function openAntigravityLoginUrl() {
+    if (!antigravityOAuthLoginController || antigravityOAuthLoginController.signal.aborted || !activeLoginUrl) {
+      return { ok: false, errorCode: 'noActiveLogin' };
+    }
+    try {
+      await openExternal(activeLoginUrl);
+      return { ok: true };
+    } catch (error) {
+      return { ok: false, error: String(error?.message || error) };
     }
   }
 
   function cancelAntigravityManagedAccountLogin() {
     if (!antigravityOAuthLoginController) return false;
+    activeLoginUrl = '';
     antigravityOAuthLoginController.abort();
     return true;
   }
@@ -203,6 +240,6 @@ function createAntigravityAccountService(deps) {
     });
     return { ok: true, accounts: antigravityAccountsForRenderer() };
   }
-  return { normalizeAntigravityManagedAccounts, antigravityAccountsForRenderer, readAntigravityCredential, writeAntigravityCredential, removeAntigravityCredential, antigravityManagedAccountsForCollector, persistAntigravityCredentialsRenewal, addAntigravityManagedAccount, cancelAntigravityManagedAccountLogin, removeAntigravityManagedAccount, setAntigravityManagedAccountEnabled };
+  return { normalizeAntigravityManagedAccounts, antigravityAccountsForRenderer, readAntigravityCredential, writeAntigravityCredential, removeAntigravityCredential, antigravityManagedAccountsForCollector, persistAntigravityCredentialsRenewal, addAntigravityManagedAccount, openAntigravityLoginUrl, cancelAntigravityManagedAccountLogin, removeAntigravityManagedAccount, setAntigravityManagedAccountEnabled };
 }
 module.exports = { createAntigravityAccountService };

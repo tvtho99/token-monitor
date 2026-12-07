@@ -1262,6 +1262,53 @@ for (const source of ['IPC', 'browser clipboard']) {
   });
 }
 
+test('Copilot browser sign-in displays copyable verification URL alongside device code', async () => {
+  const requests = [];
+  const opened = [];
+  const copied = [];
+  let status, finish;
+  const pending = new Promise(resolve => { finish = resolve; });
+  const loginAction = {
+    signIn: request => { requests.push(request); return pending; },
+    openLoginUrl: async request => { opened.push(request); return { ok: true }; },
+    cancelSignIn() {},
+    onLoginStatus: listener => { status = listener; return () => {}; }
+  };
+  const h = harness(t, 'copilot', loginAction, undefined, (text, btn) => { copied.push([text, btn?.className || '']); return true; });
+  h.panel.openEditor(null);
+  const signingIn = h.click(h.panel.element, t('settings.copilot.signIn'));
+  const { flowId } = requests[0];
+  const loginStatus = h.panel.element.querySelector('.slot-login-status');
+  const verdict = h.document.getElementById('copilotSlotDraftVerdict');
+  const url = 'https://github.com/login/device?user_code=WXYZ-5678';
+
+  status({ flowId, phase: 'authorize', userCode: 'WXYZ-5678', verificationUrl: url, copiedToClipboard: true });
+  const urlInput = loginStatus.querySelector('.slot-login-url-input');
+  assert.ok(urlInput);
+  assert.equal(urlInput.readOnly, true);
+  assert.equal(urlInput.value, url);
+
+  status({ flowId, phase: 'polling', userCode: 'WXYZ-5678', verificationUrl: url, copiedToClipboard: true, browserOpenFailed: true });
+  assert.equal(loginStatus.querySelector('.slot-login-url-input'), urlInput);
+  assert.equal(verdict.textContent, t('settings.common.openLoginUrlFailed'));
+
+  await loginStatus.querySelector('.slot-login-copy-url').click();
+  assert.deepEqual(copied, [[url, 'slot-login-copy-url']]);
+
+  await h.click(loginStatus, t('settings.common.openLoginUrl'));
+  assert.deepEqual(opened, [{ flowId }]);
+  assert.equal(verdict.textContent, '');
+
+  status({ flowId, phase: 'polling', browserOpenFailed: true });
+  assert.equal(verdict.textContent, t('settings.common.openLoginUrlFailed'));
+  status({ flowId, phase: 'success', userCode: 'WXYZ-5678' });
+  assert.equal(loginStatus.querySelector('.slot-login-url-input'), undefined);
+  assert.equal(verdict.textContent, '');
+
+  finish({ ok: true, flowId });
+  await signingIn;
+});
+
 test('token providers say token in the replace and fix actions', () => {
   for (const [id, expected] of [['copilot', /Replace token/], ['qoder', /Replace cookie/], ['openrouter', /Replace API key/]]) {
     const h = harness(t, id);

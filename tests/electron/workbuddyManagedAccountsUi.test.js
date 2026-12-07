@@ -22,7 +22,7 @@ const deferred = () => {
 
 // The same small DOM surface is used for settings rendering and real click
 // handlers, so these tests exercise state transitions rather than source regexes.
-const nodeIds = ['AccountList', 'AccountStatus', 'AccountErrorMessage', 'LoginStatus', 'AddCnAccountButton', 'AddAiAccountButton', 'CancelLoginButton', 'SettingsToggle'];
+const nodeIds = ['AccountList', 'AccountStatus', 'AccountErrorMessage', 'LoginStatus', 'LoginUrlRow', 'LoginUrlInput', 'LoginUrlActions', 'OpenLoginUrlButton', 'CopyLoginUrlButton', 'AddCnAccountButton', 'AddAiAccountButton', 'CancelLoginButton', 'SettingsToggle'];
 function settingsHarness(api = {}, providers = []) {
   const document = require('./accountOwnerDom.fixture.cjs').createDocument();
   const createElement = document.createElement;
@@ -415,4 +415,85 @@ test('a false boolean cancellation acknowledgement does not retire a still-pendi
   assert.equal(h.state.workbuddySignInBusy, false);
   assert.equal(h.nodes.workbuddyLoginStatus.textContent, MESSAGES.en['settings.workbuddy.loginCancelled']);
   assert.equal(h.nodes.workbuddyAccountErrorMessage.textContent, '');
+});
+
+test('WorkBuddy UI exposes copyable login URL, sanitizes open failures, and clears on cancel or exchange', async () => {
+  let statusListener;
+  const copied = [];
+  let openResult = { ok: false, errorCode: 'BROWSER_UNAVAILABLE', error: 'private url detail' };
+  const pending = deferred();
+  const h = settingsHarness({
+    accounts: async () => [],
+    onAccounts() {},
+    onLoginStatus: (cb) => { statusListener = cb; },
+    addAccount: () => pending.promise,
+    openLoginUrl: async () => openResult,
+    cancelLogin: async () => true
+  });
+  h.context.copyToClipboard = (text, btn) => { copied.push([text, btn?.id]); return true; };
+  const owner = require('../../src/electron/renderer/limits/providerOwners/workbuddy').create({
+    ...h.context,
+    initial: h.state,
+    getSettings: () => h.state.settings,
+    getAccountContext: () => ({ settings: h.state.settings }),
+    preserveScroll: fn => fn(),
+    localProviderStatuses: id => h.context.localProviderStatuses(id)
+  });
+  owner.initWorkbuddyAccountSettings();
+  await new Promise(setImmediate);
+
+  statusListener({ phase: 'authorize', loginUrl: 'https://www.codebuddy.cn/login?state=stale&platform=workbuddy' });
+  assert.equal(h.nodes.workbuddyLoginUrlInput.value, '');
+  assert.equal(h.nodes.workbuddyLoginUrlRow.classList.contains('hidden'), true);
+
+  const login = owner.startWorkbuddyLogin('cn');
+  const activeUrl = 'https://www.codebuddy.cn/login?state=live&platform=workbuddy&version=5.9.3';
+  statusListener({ phase: 'authorize', loginUrl: activeUrl, browserOpenFailed: true });
+  assert.equal(h.nodes.workbuddyLoginUrlRow.classList.contains('hidden'), false);
+  assert.equal(h.nodes.workbuddyLoginUrlInput.value, activeUrl);
+  assert.equal(h.nodes.workbuddyAccountErrorMessage.textContent, MESSAGES.en['settings.common.openLoginUrlFailed']);
+
+  await h.nodes.workbuddyCopyLoginUrlButton.fire('click');
+  assert.deepEqual(copied, [[activeUrl, 'workbuddyCopyLoginUrlButton']]);
+
+  await h.nodes.workbuddyOpenLoginUrlButton.fire('click');
+  assert.equal(h.nodes.workbuddyAccountErrorMessage.textContent, MESSAGES.en['settings.common.openLoginUrlFailed']);
+  assert.equal(h.nodes.workbuddyAccountErrorMessage.textContent.includes('private'), false);
+
+  openResult = { ok: true };
+  await h.nodes.workbuddyOpenLoginUrlButton.fire('click');
+  assert.equal(h.nodes.workbuddyAccountErrorMessage.textContent, '');
+
+  statusListener({ phase: 'exchanging' });
+  assert.equal(h.nodes.workbuddyLoginUrlRow.classList.contains('hidden'), true);
+  assert.equal(h.nodes.workbuddyLoginUrlInput.value, '');
+
+  statusListener({ phase: 'authorize', loginUrl: activeUrl });
+  await owner.cancelWorkbuddyLogin();
+  assert.equal(h.nodes.workbuddyLoginUrlRow.classList.contains('hidden'), true);
+  assert.equal(h.nodes.workbuddyLoginUrlInput.value, '');
+  pending.resolve({ ok: false, errorCode: 'CANCELED' });
+  await login;
+});
+
+test('WorkBuddy preload exposes openLoginUrl and onLoginStatus with clean unsubscribe', async () => {
+  let bridge;
+  const calls = [];
+  const listeners = new Map();
+  const ipcRenderer = {
+    invoke: async (...args) => { calls.push(args); return { ok: true }; },
+    on: (channel, callback) => listeners.set(channel, callback),
+    removeListener: (channel, callback) => { assert.equal(listeners.get(channel), callback); listeners.delete(channel); }
+  };
+  vm.runInNewContext(fs.readFileSync(path.join(renderer, '../preload.js'), 'utf8'), {
+    require: () => ({ ipcRenderer, contextBridge: { exposeInMainWorld: (name, value) => { if (name === 'tokenMonitor') bridge = value; } } })
+  });
+  await bridge.workbuddy.openLoginUrl();
+  assert.deepEqual(calls, [['workbuddy:openLoginUrl']]);
+  let received;
+  const unsub = bridge.workbuddy.onLoginStatus((payload) => { received = payload; });
+  listeners.get('workbuddy:loginStatus')({}, { phase: 'authorize', loginUrl: 'https://www.workbuddy.ai/login?state=x&platform=workbuddy-ai' });
+  assert.equal(received.phase, 'authorize');
+  unsub();
+  assert.equal(listeners.size, 0);
 });

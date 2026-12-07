@@ -12,8 +12,20 @@
  let accountList;
  let realmChoicesOpen = false;
  // Host exposes named capabilities, never the application state object.
- const { document, window, t, renderSettingsSummaries, renderSubscriptionSettings, refreshStats, accountShellApi, setAccountGroupExpanded } = host;
- const state = {workbuddyAccountsRevision: host.initial.workbuddyAccountsRevision, workbuddyMutationBusy: host.initial.workbuddyMutationBusy, workbuddySignInBusy: host.initial.workbuddySignInBusy, workbuddyCancelBusy: host.initial.workbuddyCancelBusy, workbuddyAccountError: host.initial.workbuddyAccountError, workbuddyLoginAttempt: host.initial.workbuddyLoginAttempt, workbuddyPendingLoginResult: host.initial.workbuddyPendingLoginResult, workbuddyLoginStatusKey: host.initial.workbuddyLoginStatusKey, workbuddyAccountExpanded: host.initial.workbuddyAccountExpanded};
+ const { document, window, t, renderSettingsSummaries, renderSubscriptionSettings, refreshStats, accountShellApi, setAccountGroupExpanded, copyToClipboard } = host;
+ const state = {workbuddyAccountsRevision: host.initial.workbuddyAccountsRevision, workbuddyMutationBusy: host.initial.workbuddyMutationBusy, workbuddySignInBusy: host.initial.workbuddySignInBusy, workbuddyCancelBusy: host.initial.workbuddyCancelBusy, workbuddyAccountError: host.initial.workbuddyAccountError, workbuddyLoginAttempt: host.initial.workbuddyLoginAttempt, workbuddyPendingLoginResult: host.initial.workbuddyPendingLoginResult, workbuddyLoginStatusKey: host.initial.workbuddyLoginStatusKey, workbuddyLoginUrl: host.initial.workbuddyLoginUrl || '', workbuddyAccountExpanded: host.initial.workbuddyAccountExpanded};
+ async function copyLoginUrl(url, button) {
+   if (!url) return false;
+   if (typeof copyToClipboard === 'function') return Boolean(await copyToClipboard(url, button));
+   try {
+     if (window.tokenMonitor.copyText) await window.tokenMonitor.copyText(url);
+     else if (window.navigator?.clipboard?.writeText) await window.navigator.clipboard.writeText(url);
+     else return false;
+     return true;
+   } catch (_) {
+     return false;
+   }
+ }
  Object.defineProperty(state, 'settings', { get: host.getSettings });
 function workbuddyAccountError(code, fallback = 'loginFailed') {
   const keys = {
@@ -73,6 +85,7 @@ function finishWorkbuddyLogin(attempt, result) {
     return;
   }
   state.workbuddySignInBusy = false;
+  state.workbuddyLoginUrl = '';
   state.workbuddyAccountError = '';
   if (result?.ok) {
     applyWorkbuddyAccounts(result.accounts);
@@ -93,6 +106,7 @@ async function startWorkbuddyLogin(realm) {
   state.workbuddyLoginAttempt = attempt;
   realmChoicesOpen = false;
   state.workbuddySignInBusy = true;
+  state.workbuddyLoginUrl = '';
   state.workbuddyPendingLoginResult = null;
   state.workbuddyAccountError = '';
   state.workbuddyLoginStatusKey = 'loginStatus';
@@ -121,6 +135,7 @@ async function cancelWorkbuddyLogin() {
     // A cancelled IPC promise may settle later, including after the next login.
     state.workbuddyLoginAttempt = (state.workbuddyLoginAttempt || 0) + 1;
     state.workbuddySignInBusy = false;
+    state.workbuddyLoginUrl = '';
     state.workbuddyPendingLoginResult = null;
     state.workbuddyLoginStatusKey = 'loginCancelled';
   } else if (state.workbuddyPendingLoginResult) {
@@ -158,10 +173,22 @@ function renderWorkbuddyStatus() {
     cancel.classList.toggle('hidden', !state.workbuddySignInBusy && !state.workbuddyCancelBusy);
     cancel.disabled = Boolean(state.workbuddyCancelBusy);
   }
+  const urlRow = document.getElementById('workbuddyLoginUrlRow');
+  const urlInput = document.getElementById('workbuddyLoginUrlInput');
+  const urlActions = document.getElementById('workbuddyLoginUrlActions');
+  const openUrlButton = document.getElementById('workbuddyOpenLoginUrlButton');
+  const copyUrlButton = document.getElementById('workbuddyCopyLoginUrlButton');
+  const hasLoginUrl = Boolean(state.workbuddySignInBusy && !state.workbuddyCancelBusy && state.workbuddyLoginUrl);
+  const nextLoginUrl = hasLoginUrl ? state.workbuddyLoginUrl : '';
+  if (urlRow) urlRow.classList.toggle('hidden', !hasLoginUrl);
+  if (urlInput && urlInput.value !== nextLoginUrl) urlInput.value = nextLoginUrl;
+  if (urlActions) urlActions.classList.toggle('hidden', !hasLoginUrl);
+  if (openUrlButton) openUrlButton.classList.toggle('hidden', !hasLoginUrl);
+  if (copyUrlButton) copyUrlButton.classList.toggle('hidden', !hasLoginUrl);
   if (!accountList) accountList = window.TokenMonitorLegacyAccountList.create({
       sourceLabel: account => [t('settings.limits.sources.oauth'), account.realm === 'cn' ? t('settings.workbuddy.realmCn')
         : account.realm === 'ai' ? t('settings.workbuddy.realmAi') : ''].filter(Boolean).join(' · '),
-      editor: { retryAvailable: () => Boolean(state.workbuddyAccountError) && !realmChoicesOpen, isOpen: () => realmChoicesOpen || state.workbuddySignInBusy || state.workbuddyCancelBusy || Boolean(state.workbuddyAccountError), allowBusyCancel: true, nodes: ['workbuddyAddCnAccountButton', 'workbuddyAddAiAccountButton', 'workbuddyLoginStatus', 'workbuddyAccountErrorMessage', 'workbuddyCancelLoginButton'], cancel: () => { if (state.workbuddySignInBusy) return cancelWorkbuddyLogin(); realmChoicesOpen = false; state.workbuddyAccountError = ''; renderWorkbuddyStatus(); } },
+      editor: { retryAvailable: () => Boolean(state.workbuddyAccountError) && !realmChoicesOpen, isOpen: () => realmChoicesOpen || state.workbuddySignInBusy || state.workbuddyCancelBusy || Boolean(state.workbuddyAccountError), allowBusyCancel: true, nodes: ['workbuddyAddCnAccountButton', 'workbuddyAddAiAccountButton', 'workbuddyLoginStatus', 'workbuddyLoginUrlRow', 'workbuddyLoginUrlActions', 'workbuddyAccountErrorMessage', 'workbuddyCancelLoginButton'], cancel: () => { if (state.workbuddySignInBusy) return cancelWorkbuddyLogin(); realmChoicesOpen = false; state.workbuddyAccountError = ''; renderWorkbuddyStatus(); } },
     document, provider: 'workbuddy', label: host.providerLabel || 'WorkBuddy',
     add: () => { realmChoicesOpen = !realmChoicesOpen; renderWorkbuddyStatus(); }, container: list, t, bridge: window.tokenMonitor,
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
@@ -189,6 +216,47 @@ function initWorkbuddyAccountSettings() {
     if ((state.workbuddyAccountsRevision || 0) !== revision) return;
     state.workbuddyAccountError = workbuddyAccountError('', 'accountsFailed');
     renderWorkbuddyStatus();
+  });
+  api.onLoginStatus?.((status) => {
+    if (!status || !state.workbuddySignInBusy || state.workbuddyCancelBusy) return;
+    if (status.phase === 'exchanging') {
+      state.workbuddyLoginUrl = '';
+      if (state.workbuddyAccountError === t('settings.common.openLoginUrlFailed')) {
+        state.workbuddyAccountError = '';
+      }
+      renderWorkbuddyStatus();
+      return;
+    }
+    if (status.phase !== 'authorize') return;
+    state.workbuddyLoginUrl = String(status.loginUrl || '');
+    if (status.browserOpenFailed) {
+      state.workbuddyAccountError = t('settings.common.openLoginUrlFailed');
+    }
+    renderWorkbuddyStatus();
+  });
+  const loginUrlInput = document.getElementById('workbuddyLoginUrlInput');
+  loginUrlInput?.addEventListener('focus', () => loginUrlInput.select?.());
+  loginUrlInput?.addEventListener('click', () => loginUrlInput.select?.());
+  document.getElementById('workbuddyOpenLoginUrlButton')?.addEventListener('click', async () => {
+    if (!state.workbuddySignInBusy || state.workbuddyCancelBusy || !state.workbuddyLoginUrl) return;
+    const attempt = state.workbuddyLoginAttempt;
+    let ok = false;
+    try {
+      const result = await api.openLoginUrl?.();
+      ok = result?.ok === true;
+    } catch (_) {}
+    if (state.workbuddyLoginAttempt !== attempt || !state.workbuddySignInBusy) return;
+    if (!ok) {
+      state.workbuddyAccountError = t('settings.common.openLoginUrlFailed');
+      renderWorkbuddyStatus();
+    } else if (state.workbuddyAccountError === t('settings.common.openLoginUrlFailed')) {
+      state.workbuddyAccountError = '';
+      renderWorkbuddyStatus();
+    }
+  });
+  const copyUrlButton = document.getElementById('workbuddyCopyLoginUrlButton');
+  copyUrlButton?.addEventListener('click', () => {
+    if (state.workbuddyLoginUrl) void copyLoginUrl(state.workbuddyLoginUrl, copyUrlButton);
   });
   document.getElementById('workbuddyAddCnAccountButton')?.addEventListener('click', () => startWorkbuddyLogin('cn'));
   document.getElementById('workbuddyAddAiAccountButton')?.addEventListener('click', () => startWorkbuddyLogin('ai'));

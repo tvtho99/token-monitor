@@ -26,6 +26,8 @@ function renderCodexLoginStatus() {
   const statusEl = document.getElementById('codexLoginStatus');
   const workspaceSelection = document.getElementById('codexWorkspaceSelection');
   const workspaceSelect = document.getElementById('codexWorkspaceSelect');
+  const urlRow = document.getElementById('codexLoginUrlRow');
+  const urlInput = document.getElementById('codexLoginUrlInput');
   const urlActions = document.getElementById('codexLoginUrlActions');
   const details = document.getElementById('codexLoginDetails');
   const output = document.getElementById('codexLoginOutput');
@@ -44,9 +46,13 @@ function renderCodexLoginStatus() {
     option.selected = workspace.id === state.codexWorkspaceId;
     return option;
   }));
+  const hasLoginUrl = Boolean(state.codexSignInBusy && state.codexLoginUrl);
+  const nextLoginUrl = hasLoginUrl ? state.codexLoginUrl : '';
+  if (urlRow) urlRow.classList.toggle('hidden', !hasLoginUrl);
+  if (urlInput && urlInput.value !== nextLoginUrl) urlInput.value = nextLoginUrl;
   urlActions.classList.toggle('hidden', !state.codexSignInBusy);
-  openButton.classList.toggle('hidden', !state.codexLoginUrl);
-  copyButton.classList.toggle('hidden', !state.codexLoginUrl);
+  openButton.classList.toggle('hidden', !hasLoginUrl);
+  copyButton.classList.toggle('hidden', !hasLoginUrl);
   output.textContent = state.codexLoginOutput;
   details.classList.toggle('hidden', !state.codexLoginOutput);
 }
@@ -64,7 +70,7 @@ function renderCodexAccounts() {
         const source = reading?.source === 'rpc' ? reading.sourceDetail : reading?.source;
         return t(`settings.limits.sources.${source === 'app' ? 'desktop' : source === 'cli' ? 'cli' : 'oauth'}`);
       },
-      editor: { retryAvailable: () => Boolean(state.codexAccountError) && !state.codexWorkspaceChoices.length, isOpen: () => state.codexSignInBusy || state.codexWorkspaceChoices.length > 0 || Boolean(state.codexAccountError), allowBusyCancel: true, nodes: ['codexAccountDescription', 'codexLoginStatus', 'codexWorkspaceSelection', 'codexLoginUrlActions', 'codexLoginDetails', 'codexAccountErrorMessage'], cancel: () => { if (state.codexSignInBusy) document.getElementById('codexCancelLoginButton')?.click(); else { state.codexAccountError = ''; state.codexLoginStatus = ''; renderCodexLoginStatus(); renderCodexAccounts(); } } },
+      editor: { retryAvailable: () => Boolean(state.codexAccountError) && !state.codexWorkspaceChoices.length, isOpen: () => state.codexSignInBusy || state.codexWorkspaceChoices.length > 0 || Boolean(state.codexAccountError), allowBusyCancel: true, nodes: ['codexAccountDescription', 'codexLoginStatus', 'codexWorkspaceSelection', 'codexLoginUrlRow', 'codexLoginUrlActions', 'codexLoginDetails', 'codexAccountErrorMessage'], cancel: () => { if (state.codexSignInBusy) document.getElementById('codexCancelLoginButton')?.click(); else { state.codexAccountError = ''; state.codexLoginStatus = ''; renderCodexLoginStatus(); renderCodexAccounts(); } } },
     document, provider: 'codex', label: host.providerLabel || 'Codex', add: startCodexLogin, container: listEl, t, bridge: window.tokenMonitor,
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     inlineAction: (account, name) => {
@@ -197,6 +203,7 @@ function setup() {
     window.tokenMonitor.codex.onLoginStatus((status) => {
       if (!status || !isCurrentCodexSignInFlow(status.flowId)) return;
       if (status.phase === 'workspaceSelection') {
+        state.codexLoginUrl = '';
         state.codexWorkspaceChoices = Array.isArray(status.workspaces) ? status.workspaces : [];
         state.codexWorkspaceId = state.codexWorkspaceChoices.some((workspace) => workspace.id === status.currentWorkspaceId)
           ? status.currentWorkspaceId
@@ -259,6 +266,10 @@ function setup() {
         renderCodexAccounts();
       }
     });
+
+    const codexLoginUrlInput = document.getElementById('codexLoginUrlInput');
+    codexLoginUrlInput?.addEventListener('focus', () => codexLoginUrlInput.select?.());
+    codexLoginUrlInput?.addEventListener('click', () => codexLoginUrlInput.select?.());
 
     codexCopyUrlButton.addEventListener('click', () => {
       if (state.codexLoginUrl) copyToClipboard(state.codexLoginUrl, codexCopyUrlButton);

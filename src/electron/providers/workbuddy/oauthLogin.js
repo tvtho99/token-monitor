@@ -26,10 +26,10 @@ function validateLoginUrl(value, state, realm) {
 }
 
 async function runWorkbuddyOAuthLogin(options = {}) {
-  const { realm, fetch, openExternal, signal, requestTimeoutMs = 15_000,
-    timeoutMs = 120_000, pollIntervalMs = 1_000, now = Date.now } = options;
+  const { realm, fetch, openExternal, onAuthUrl, onBrowserOpenError, onAuthorized, openBrowser = true,
+    signal, requestTimeoutMs = 15_000, timeoutMs = 120_000, pollIntervalMs = 1_000, now = Date.now } = options;
   const config = realmConfig(realm);
-  if (typeof openExternal !== 'function') throw authError('BROWSER_UNAVAILABLE');
+  if (openBrowser !== false && typeof openExternal !== 'function') throw authError('BROWSER_UNAVAILABLE');
   return boundedOperation(async (loginSignal) => {
     const request = (path, extra = {}) => authRequest(realm, path, {
       fetch, signal: loginSignal, timeoutMs: requestTimeoutMs, ...extra
@@ -43,10 +43,17 @@ async function runWorkbuddyOAuthLogin(options = {}) {
       || /[\x00-\x20\x7f]/.test(state)) throw authError('INVALID_STATE');
     const url = new URL(validateLoginUrl(initial.data.authUrl, state, realm));
     if (realm === 'cn') url.searchParams.set('version', CHINA_BROWSER_LOGIN_VERSION);
-    try { await boundedOperation(() => openExternal(url.toString()), { signal: loginSignal, timeoutMs: requestTimeoutMs }); }
-    catch (error) {
-      if (['CANCELED', 'TIMEOUT'].includes(error?.code)) throw authError(error.code);
-      throw authError('BROWSER_UNAVAILABLE');
+    const loginUrl = url.toString();
+    if (typeof onAuthUrl === 'function') {
+      try { onAuthUrl(loginUrl); } catch (_) {}
+    }
+    if (openBrowser !== false) {
+      try { await boundedOperation(() => openExternal(loginUrl), { signal: loginSignal, timeoutMs: requestTimeoutMs }); }
+      catch (error) {
+        if (['CANCELED', 'TIMEOUT'].includes(error?.code)) throw authError(error.code);
+        if (typeof onAuthUrl !== 'function') throw authError('BROWSER_UNAVAILABLE');
+        try { onBrowserOpenError?.(); } catch (_) {}
+      }
     }
     const poll = async (path, pending, headers) => {
       for (;;) {
@@ -62,6 +69,9 @@ async function runWorkbuddyOAuthLogin(options = {}) {
     };
     const encoded = encodeURIComponent(state);
     const rawCredential = await poll(`/v2/plugin/auth/token?state=${encoded}`, 11217);
+    if (typeof onAuthorized === 'function') {
+      try { onAuthorized(); } catch (_) {}
+    }
     const credential = normalizeCredential(rawCredential, { realm, now: now() });
     const rawIdentity = await poll(`/v2/plugin/login/account?state=${encoded}`, 12151, {
       Authorization: `Bearer ${credential.accessToken}`, 'X-Domain': credential.domain,

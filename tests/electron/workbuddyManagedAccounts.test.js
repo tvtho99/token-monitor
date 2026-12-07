@@ -311,3 +311,47 @@ test('remove and enable return safe metadata and expected invalidation flags', a
   assert.equal(h.store.readWorkbuddyCredential('a'), null);
   assert.deepEqual(h.service.accounts(), []);
 });
+
+test('WorkBuddy managed login emits transient status URL and openLoginUrl opens only the active login URL', async () => {
+  const tokenGate = { started: deferred(), release: deferred() };
+  const opened = [];
+  const statuses = [];
+  let openShouldFail = false;
+  const h = harness({
+    openExternal: async (url) => {
+      if (openShouldFail) throw new Error('private-secret open failure');
+      opened.push(url);
+    },
+    fetch: async (url) => {
+      if (url.includes('/auth/state')) {
+        return reply({ code: 0, data: { state: 'private-state', authUrl: 'https://www.codebuddy.cn/login?state=private-state&platform=workbuddy' } });
+      }
+      if (url.includes('/auth/token?')) {
+        tokenGate.started.resolve();
+        await tokenGate.release.promise;
+        return reply({ code: 0, data: { accessToken: 'login-access', refreshToken: 'login-refresh', expiresIn: 3600 } });
+      }
+      if (url.includes('/login/account')) {
+        return reply({ code: 0, data: { uid: 'u1', enterpriseId: '', type: 'personal' } });
+      }
+      throw new Error('unexpected route');
+    }
+  });
+  assert.deepEqual(await h.service.openLoginUrl(), { ok: false, errorCode: 'NO_ACTIVE_LOGIN' });
+  const pending = h.service.addAccount('cn', { onStatus: (payload) => statuses.push(payload) });
+  await tokenGate.started.promise;
+  const expectedUrl = 'https://www.codebuddy.cn/login?state=private-state&platform=workbuddy&version=5.9.3';
+  assert.deepEqual(statuses, [{ phase: 'authorize', loginUrl: expectedUrl }]);
+  assert.deepEqual(await h.service.openLoginUrl(), { ok: true });
+  assert.deepEqual(opened, [expectedUrl, expectedUrl]);
+  openShouldFail = true;
+  const failedOpen = await h.service.openLoginUrl();
+  assert.deepEqual(failedOpen, { ok: false, errorCode: 'BROWSER_UNAVAILABLE' });
+  assert.equal(JSON.stringify(failedOpen).includes('private-secret'), false);
+  tokenGate.release.resolve();
+  const result = await pending;
+  assert.equal(result.ok, true);
+  assert.equal(JSON.stringify(result).includes('private-state'), false);
+  assert.deepEqual(statuses.at(-1), { phase: 'exchanging' });
+  assert.deepEqual(await h.service.openLoginUrl(), { ok: false, errorCode: 'NO_ACTIVE_LOGIN' });
+});

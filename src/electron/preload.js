@@ -155,6 +155,7 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
   antigravity: {
     accounts: () => ipcRenderer.invoke('antigravity:accounts'),
     addAccount: () => ipcRenderer.invoke('antigravity:addAccount'),
+    openLoginUrl: () => ipcRenderer.invoke('antigravity:openLoginUrl'),
     cancelLogin: () => ipcRenderer.invoke('antigravity:cancelLogin'),
     removeAccount: (id) => ipcRenderer.invoke('antigravity:removeAccount', id),
     setAccountEnabled: (id, enabled) => ipcRenderer.invoke('antigravity:setAccountEnabled', id, enabled),
@@ -162,11 +163,17 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
       const handler = (_event, accounts) => callback(accounts);
       ipcRenderer.on('antigravity:accounts', handler);
       return () => ipcRenderer.removeListener('antigravity:accounts', handler);
+    },
+    onLoginStatus: (callback) => {
+      const handler = (_event, status) => callback(status);
+      ipcRenderer.on('antigravity:loginStatus', handler);
+      return () => ipcRenderer.removeListener('antigravity:loginStatus', handler);
     }
   },
   workbuddy: {
     accounts: () => ipcRenderer.invoke('workbuddy:accounts'),
     addAccount: (realm) => ipcRenderer.invoke('workbuddy:addAccount', realm),
+    openLoginUrl: () => ipcRenderer.invoke('workbuddy:openLoginUrl'),
     cancelLogin: () => ipcRenderer.invoke('workbuddy:cancelLogin'),
     removeAccount: (id) => ipcRenderer.invoke('workbuddy:removeAccount', id),
     setAccountEnabled: (id, enabled) => ipcRenderer.invoke('workbuddy:setAccountEnabled', id, enabled),
@@ -174,6 +181,11 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
       const handler = (_event, accounts) => { try { callback(accounts); } catch (_) {} };
       ipcRenderer.on('workbuddy:accounts', handler);
       return () => ipcRenderer.removeListener('workbuddy:accounts', handler);
+    },
+    onLoginStatus: (callback) => {
+      const handler = (_event, status) => { try { callback(status); } catch (_) {} };
+      ipcRenderer.on('workbuddy:loginStatus', handler);
+      return () => ipcRenderer.removeListener('workbuddy:loginStatus', handler);
     }
   },
   mimo: {
@@ -300,6 +312,7 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
     removeAccount: (id) => ipcRenderer.invoke('copilot:removeAccount', id),
     setEnabled: (id, enabled) => ipcRenderer.invoke('copilot:setEnabled', id, enabled),
     signIn: (options = {}) => ipcRenderer.invoke('copilot:signIn', options),
+    openLoginUrl: (options = {}) => ipcRenderer.invoke('copilot:openLoginUrl', options),
     cancelSignIn: (options = {}) => ipcRenderer.invoke('copilot:cancelSignIn', options),
     onLoginStatus: (callback) => {
       const handler = (_event, status) => callback(status);
