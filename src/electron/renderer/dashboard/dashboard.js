@@ -52,6 +52,7 @@ const els = {
   tabs: Array.from(document.querySelectorAll('.dash-tab')),
   trendsPane: document.getElementById('trendsPane'),
   activityPane: document.getElementById('activityPane'),
+  subscriptionsPane: document.getElementById('subscriptionsPane'),
   heroActive: document.getElementById('dashHeroActive'),
   heroTokens: document.getElementById('dashHeroTokens'),
   heroApprox: document.getElementById('dashHeroApprox'),
@@ -285,8 +286,8 @@ function captureGeometry(root, selector = '[data-motion-key]') {
   return geometry;
 }
 
-function animateBarGeometry(previous, { fromZero }) {
-  const shapes = Array.from(els.chart.querySelectorAll('.bar-stack[data-motion-key]'));
+function animateBarGeometry(previous, { fromZero, root = els.chart }) {
+  const shapes = Array.from(root.querySelectorAll('.bar-stack[data-motion-key]'));
   shapes.forEach((shape, index) => {
     for (const animation of shape.getAnimations()) animation.cancel();
     const target = shape.getBoundingClientRect();
@@ -900,11 +901,10 @@ function renderDailyLedger(overview, axis = 'client', selection = null) {
     }
   }
   if (selection?.size && !rows.some(row => row.tokens > 0 || row.cost > 0)) rows = [];
-  if (els.ledgerMeta) els.ledgerMeta.textContent = rows.length ? `${rows.length}d` : '';
-  if (rows.length === 0) {
-    els.dailyLedger.innerHTML = `<div class="dash-quotas-empty">${escapeHtml(t(selection?.size ? 'dashboard.filter.empty' : 'dashboard.empty'))}</div>`;
-    return;
-  }
+  // Only confirmed empty history claims "no usage history yet"; pending loads,
+  // active filters, and ranges outside older history leave the head blank.
+  const confirmedEmpty = rows.length === 0 && !selection?.size && allRows.length === 0 && Boolean(state.history);
+  if (els.ledgerMeta) els.ledgerMeta.textContent = rows.length ? `${rows.length}d` : (confirmedEmpty ? t('dashboard.empty') : '');
   const head = `<div class="dash-ledger-row is-head">`
     + `<span>${escapeHtml(t('dashboard.ledger.date'))}</span>`
     + `<span>${escapeHtml(t(axis === 'model' ? 'dashboard.filter.topModel' : 'dashboard.ledger.topTool'))}</span>`
@@ -912,6 +912,21 @@ function renderDailyLedger(overview, axis = 'client', selection = null) {
     + `<span class="dash-ledger-num">${escapeHtml(t('dashboard.heatmap.cost'))}</span>`
     + `<span class="dash-ledger-num">${escapeHtml(t('dashboard.ledger.delta'))}</span>`
     + `</div>`;
+  if (rows.length === 0) {
+    if (selection?.size) {
+      els.dailyLedger.innerHTML = `<div class="dash-quotas-empty">${escapeHtml(t('dashboard.filter.empty'))}</div>`;
+      return;
+    }
+    const ghostRow = `<div class="dash-ledger-row is-ghost">`
+      + `<span><span class="ghost-bar is-label"></span></span>`
+      + `<span class="dash-ledger-tool"><span class="dash-bd-swatch ghost-fill"></span><span class="ghost-bar is-name"></span></span>`
+      + `<span class="dash-ledger-num"><span class="ghost-bar is-num"></span></span>`
+      + `<span class="dash-ledger-num"><span class="ghost-bar is-num"></span></span>`
+      + `<span class="dash-ledger-delta"><span class="ghost-bar is-num-sm"></span></span>`
+      + `</div>`;
+    els.dailyLedger.innerHTML = head + `<div class="ghost-list dash-ghost-list--ledger" aria-hidden="true">${ghostRow.repeat(5)}</div>`;
+    return;
+  }
   const scope = JSON.stringify([state.range, state.selectedDeviceId, axis, [...(selection || [])].sort()]);
   const lastPage = Math.ceil(rows.length / 60) - 1;
   const page = state.ledgerPage?.scope === scope ? Math.min(state.ledgerPage.index, lastPage) : 0;
@@ -1018,12 +1033,64 @@ function renderTrends(daily) {
   const entryMotion = entering || state.motion === 'entry';
   const animate = (entering || state.motion !== 'none') && !prefersReducedMotion();
   const selection = state.trendSelection[state.stackBy];
+  const hasRecorded = daily.some((day) => day.hasRecord !== false);
   const noMatch = selection.size > 0 && !daily.some(day => day.tokens > 0 || day.cost > 0);
-  if (daily.length === 0 || noMatch) {
-    const message = noMatch ? `<div class="dash-trend-filter-empty">${escapeHtml(t('dashboard.filter.empty'))}</div>` : '';
-    patchDashboardMarkup(els.chart, message);
+  if (daily.length === 0 || !hasRecorded || noMatch) {
+    if (noMatch) {
+      patchDashboardMarkup(els.chart, `<div class="dash-trend-filter-empty">${escapeHtml(t('dashboard.filter.empty'))}</div>`);
+    } else {
+      const { w, h } = chartSize();
+      const pad = { padTop: 10, padRight: 14, padBottom: 24, padLeft: 18 };
+      const innerW = Math.max(1, w - pad.padLeft - pad.padRight);
+      const innerH = Math.max(1, h - pad.padTop - pad.padBottom);
+      const spanDays = state.range === 'all' ? 30 : Math.max(7, Number(state.range) || 30);
+      const count = spanDays <= 7 ? 7 : 24;
+      const endMs = Date.parse(`${todayKey()}T00:00:00Z`);
+      const stepDays = count > 1 ? (spanDays - 1) / (count - 1) : 1;
+      const labels = Array.from({ length: count }, (_, i) => {
+        const dayMs = endMs - Math.round((count - 1 - i) * stepDays) * 86400000;
+        return new Date(dayMs).toISOString().slice(0, 10);
+      });
+      const grid = [0.25, 0.5, 0.75, 1].map((f) => {
+        const y = (pad.padTop + innerH * (1 - f)).toFixed(1);
+        return `<line class="grid-line" x1="${pad.padLeft}" y1="${y}" x2="${(pad.padLeft + innerW).toFixed(1)}" y2="${y}"></line>`;
+      }).join('');
+      const baseline = `<line class="axis-base" x1="${pad.padLeft}" y1="${(pad.padTop + innerH).toFixed(1)}" x2="${(pad.padLeft + innerW).toFixed(1)}" y2="${(pad.padTop + innerH).toFixed(1)}"></line>`;
+      const slot = innerW / count;
+      const every = axisEvery(labels);
+      const ratios = [0.24, 0.36, 0.3, 0.48, 0.42, 0.56, 0.38, 0.62, 0.5, 0.44, 0.68, 0.54, 0.4, 0.58, 0.46, 0.34, 0.52, 0.64, 0.48, 0.38, 0.56, 0.44, 0.52, 0.36];
+      const marks = labels.map((day, index) => {
+        const cx = pad.padLeft + index * slot + slot / 2;
+        const axis = index % every === 0
+          ? `<text class="axis-label" x="${cx.toFixed(1)}" y="${h - 4}" text-anchor="middle">${escapeHtml(shortDate(day))}</text>`
+          : '';
+        if (state.mode === 'kline') {
+          const bodyW = Math.max(6, slot * 0.44);
+          const high = ratios[index % ratios.length];
+          const low = Math.max(0.08, high - 0.24);
+          const top = Math.max(low + 0.06, high - 0.05);
+          const bottom = Math.min(top - 0.04, low + 0.06);
+          const yHigh = pad.padTop + innerH * (1 - high);
+          const yLow = pad.padTop + innerH * (1 - low);
+          const yTop = pad.padTop + innerH * (1 - top);
+          const bodyH = Math.max(6, (top - bottom) * innerH);
+          return `<line class="dash-trend-ghost-wick" x1="${cx.toFixed(1)}" y1="${yHigh.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${yLow.toFixed(1)}"></line>`
+            + `<rect class="dash-trend-ghost-body" x="${(cx - bodyW / 2).toFixed(1)}" y="${yTop.toFixed(1)}" width="${bodyW.toFixed(1)}" height="${bodyH.toFixed(1)}" rx="2"></rect>`
+            + axis;
+        }
+        const barW = Math.max(6, slot * 0.58);
+        const barH = Math.max(6, innerH * ratios[index % ratios.length]);
+        const y = pad.padTop + innerH - barH;
+        return `<rect class="dash-subs-ghost-bar" x="${(cx - barW / 2).toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${barH.toFixed(1)}" rx="3"></rect>` + axis;
+      }).join('');
+      patchDashboardMarkup(
+        els.chart,
+        `<svg class="dash-chart dash-subs-ghost-chart" viewBox="0 0 ${w} ${h}" width="100%" height="100%" aria-hidden="true">${grid}${baseline}${marks}</svg>`
+      );
+    }
     els.legend.innerHTML = '';
     state.chartModel = null;
+    state.chartKind = state.mode === 'kline' ? 'candle' : 'bars';
     return;
   }
   const pad = { padTop: 10, padRight: 14, padBottom: 24, padLeft: 56 };
@@ -1621,8 +1688,6 @@ function renderVelocity(overview) {
   // Session activity answers "is anything running"; the rate sample lags behind
   // it (no tokens while a model thinks or a tool runs), so it only drives the figure.
   const running = overview.runningSessions;
-  const outputRate = burn ? vel.secondaryValue : vel.primaryValue;
-  const awaitingOutput = running > 0 && !(live && outputRate > 0);
   if (els.velocityStatus) {
     els.velocityStatus.classList.toggle('is-live', running > 0 || live);
     els.velocityStatus.classList.toggle('is-idle', running === 0 && !live);
@@ -1646,11 +1711,9 @@ function renderVelocity(overview) {
   }
   if (els.velocityUnit) els.velocityUnit.textContent = primaryUnit;
   if (els.velocitySecondary) {
-    els.velocitySecondary.textContent = awaitingOutput
-      ? t('dashboard.velocity.awaitingOutput')
-      : vel.hasSample && vel.secondaryValue != null
-        ? `≈ ${formatRate(vel.secondaryValue)} ${otherUnit}`
-        : '—';
+    els.velocitySecondary.textContent = vel.hasSample && vel.secondaryValue != null
+      ? `≈ ${formatRate(vel.secondaryValue)} ${otherUnit}`
+      : '—';
   }
 
   if (els.velocitySpark) {
@@ -3340,6 +3403,8 @@ function drawerStatGrid(pairs) {
 
 function closeDrawer({ restoreFocus = true } = {}) {
   const focusDate = state.drawer?.returnHeatmapDate;
+  const opener = state.drawer?.kind === 'subscription' ? state.drawer.opener : null;
+  state.subscriptionColorPicker?.close();
   drawerRequestToken += 1;
   state.drawer = null;
   if (typeof els.drawer?.hidePopover === 'function' && els.drawer.matches?.(':popover-open')) {
@@ -3348,6 +3413,14 @@ function closeDrawer({ restoreFocus = true } = {}) {
   els.drawerScrim?.classList.add('hidden');
   if (restoreFocus && focusDate && state.tab === 'activity' && state.stageView === '2d') {
     els.heatmap?.querySelector(`${HEATMAP_DAY_SELECTOR}[data-d="${focusDate}"][tabindex]`)?.focus({ preventScroll: true });
+  }
+  // After a save the pane redraws on the next frame; the control is found then.
+  if (restoreFocus && opener && state.tab === 'subscriptions') {
+    requestAnimationFrame(() => {
+      const matches = els.subscriptionsPane?.querySelectorAll(opener.selector) || [];
+      // A deleted record leaves no row of its own; Add is the next useful stop.
+      (matches[opener.index] || matches[0] || els.subscriptionsPane?.querySelector('.dash-subs-overview-head .dash-subs-add, .home-empty-action'))?.focus({ preventScroll: true });
+    });
   }
 }
 
@@ -3479,7 +3552,24 @@ function loadSessionDrawerDetail(s, token, baseGrid) {
   }).catch(() => {});
 }
 
+// A subscription opened from a row (or the add button) hands focus back to
+// that control when its drawer closes, found again in the redrawn pane by
+// what it stands for and where it sat among controls for the same thing.
+function subscriptionDrawerOpener() {
+  const active = document.activeElement;
+  if (!active || !els.subscriptionsPane?.contains(active)) return null;
+  const id = active.closest?.('[data-subscription-id]')?.dataset.subscriptionId;
+  const selector = id ? `[data-subscription-id="${CSS.escape(id)}"]` : active.matches?.('.dash-subs-add, .home-empty-action') ? '.dash-subs-add, .home-empty-action' : '';
+  if (!selector) return null;
+  return { selector, index: Math.max(0, [...els.subscriptionsPane.querySelectorAll(selector)].indexOf(active)) };
+}
+
 function openDrawer(payload) {
+  state.subscriptionColorPicker?.close();
+  // Moving to another record inside the drawer keeps the control it came from.
+  if (payload.kind === 'subscription') {
+    payload = { ...payload, opener: subscriptionDrawerOpener() || (state.drawer?.kind === 'subscription' ? state.drawer.opener : null) };
+  }
   state.drawer = payload;
   const token = ++drawerRequestToken;
   if (!els.drawer) return;
@@ -3492,6 +3582,34 @@ function openDrawer(payload) {
   if (els.drawerIcon) {
     els.drawerIcon.className = 'dash-drawer-icon hidden';
     els.drawerIcon.style.color = '';
+  }
+
+  if (payload.kind === 'subscription' && typeof window !== 'undefined' && window.TokenMonitorDashboardSubscriptionsDrawer) {
+    state.subscriptionColorPicker ??= window.TokenMonitorAppearanceColorPicker.create({ document, window, t });
+    const subsCtrl = getDashboardSubscriptions();
+    const sub = payload.id ? subsCtrl?.getList?.().find((e) => e.id === payload.id) : null;
+    els.drawerTitle.textContent = sub
+      ? window.TokenMonitorSubscriptionText.serviceLabel(sub, t)
+      : t('settings.subscriptions.add');
+    els.drawerSubtitle.textContent = sub
+      ? ((window.TokenMonitorSubscriptionDisplay.currentPeriod(sub, window.TokenMonitorSubscriptionDisplay.todayString()) || sub).planName
+        || t(sub.kind === 'topup' ? 'settings.subscriptions.kindTopUp' : 'settings.subscriptions.kindSubscription'))
+      : t('dashboard.tab.subscriptions');
+    window.TokenMonitorDashboardSubscriptionsDrawer.renderDrawer(els.drawerBody, payload, {
+      t,
+      colorPicker: state.subscriptionColorPicker,
+      currencyApi,
+      brandColors: BRAND_VENDOR_COLORS,
+      getLocale: () => state.locale,
+      getSettings: () => state.settings,
+      getList: () => subsCtrl.getList(),
+      getAccountChoices: () => subsCtrl.getAccountChoices(),
+      saveList: (nextList, base) => subsCtrl.saveList(nextList, base),
+      openSubscriptionDrawer: (nextPayload) => openDrawer({ kind: 'subscription', ...nextPayload }),
+      prefersReducedMotion,
+      closeDrawer
+    });
+    return;
   }
 
   if (payload.kind === 'machine') {
@@ -3730,6 +3848,8 @@ function refreshActiveHover() {
     } else hideTooltip();
   } else if (activeHover.kind === 'anatomy') {
     showHeroAnatomyTooltip();
+  } else if (activeHover.kind === 'subscriptions') {
+    if (state.tab !== 'subscriptions' || !getDashboardSubscriptions()?.refreshTooltip()) hideTooltip();
   } else if (activeHover.kind === 'ribbon' && activeHover.id) {
     const seg = findByDataset(els.heroRibbon, '.dash-ribbon-seg[data-tip-id]', (el) => el.getAttribute('data-tip-id') === activeHover.id);
     if (seg) showRibbonTooltip(seg);
@@ -4330,6 +4450,44 @@ function closeRolledOverAccountingDrawer(previous, current) {
   }
 }
 
+let dashboardSubscriptionsInstance = null;
+function getDashboardSubscriptions() {
+  if (dashboardSubscriptionsInstance) return dashboardSubscriptionsInstance;
+  if (typeof window === 'undefined' || !window.TokenMonitorDashboardSubscriptions) return null;
+  dashboardSubscriptionsInstance = window.TokenMonitorDashboardSubscriptions.createDashboardSubscriptionsController({
+    t,
+    currencyApi,
+    brandColors: BRAND_VENDOR_COLORS,
+    getLocale: () => state.locale,
+    getCurrency: () => state.currency,
+    getSettings: () => state.settings,
+    getStats: () => state.stats,
+    getHistory: () => state.history,
+    applySettings: (next) => {
+      state.settings = { ...(state.settings || {}), ...next };
+      render();
+    },
+    rerender: () => render(),
+    openSubscriptionDrawer: (payload) => openDrawer({ kind: 'subscription', ...payload }),
+    // The spend chart draws with the Trends chart's builders and moves the way
+    // it does between ranges; the tooltip is the Dashboard's own.
+    charts,
+    chartMotion: {
+      patch: patchDashboardMarkup,
+      capture: captureGeometry,
+      animate: animateBarGeometry,
+      reduced: prefersReducedMotion
+    },
+    showTooltip: (content, point) => {
+      activeHover = { kind: 'subscriptions' };
+      els.tooltip.replaceChildren(...content);
+      positionTooltip(point);
+    },
+    hideTooltip
+  });
+  return dashboardSubscriptionsInstance;
+}
+
 function renderNow() {
   const nextFixedPeriodExpiryAt = revalidateSyncedPeriodOnRender();
   const sample = rateHistory ? deviceRateTracker?.getSample?.() || null : null;
@@ -4390,9 +4548,15 @@ function renderNow() {
   const hasHistory = (state.history?.daily || []).length > 0 || (state.history?.monthly || []).length > 0;
   const accountingStatus = overview?.hero.accountingStatus;
   const hasStats = accountingStatus === 'ready' || accountingStatus === 'partial';
-  els.empty.classList.toggle('hidden', hasHistory || hasStats);
+  els.empty.classList.toggle('hidden', hasHistory || hasStats || state.tab === 'subscriptions' || state.tab === 'trends');
   els.trendsPane.classList.toggle('hidden', state.tab !== 'trends');
   els.activityPane.classList.toggle('hidden', state.tab !== 'activity');
+  els.subscriptionsPane?.classList.toggle('hidden', state.tab !== 'subscriptions');
+  if (els.periodSelect) {
+    const periodOff = state.tab === 'subscriptions';
+    els.periodSelect.classList.toggle('is-off', periodOff);
+    els.periodSelect.inert = periodOff;
+  }
 
   els.modeBtns.forEach((b) => {
     const active = b.dataset.mode === state.mode;
@@ -4435,7 +4599,11 @@ function renderNow() {
     b.setAttribute('aria-pressed', String(active));
   });
 
-  if (state.tab === 'trends') {
+  if (state.tab === 'subscriptions') {
+    heatmapMotionGeneration += 1;
+    els.heatmap.classList.remove('is-motion-pending');
+    getDashboardSubscriptions()?.render(els.subscriptionsPane, { entry: lastRenderedTab !== state.tab });
+  } else if (state.tab === 'trends') {
     heatmapMotionGeneration += 1;
     els.heatmap.classList.remove('is-motion-pending');
     const history = trendHistory();
@@ -4456,9 +4624,11 @@ function renderNow() {
   syncAllSegIndicators({ animate: !prefersReducedMotion() });
   if (lastRenderedTab !== state.tab) {
     lastRenderedTab = state.tab;
-    const targets = state.tab === 'trends'
-      ? els.trendsPane.querySelectorAll('.dash-trends-open, .dash-ledger-open')
-      : els.activityPane.querySelectorAll('.dash-hero-band, .dash-visual-band, .dash-cards, .dash-lower-band');
+    const targets = state.tab === 'subscriptions'
+      ? (els.subscriptionsPane?.querySelectorAll('.dash-subs-top > *, .dash-subs-catalog') || [])
+      : state.tab === 'trends'
+        ? els.trendsPane.querySelectorAll('.dash-trends-open, .dash-ledger-open')
+        : els.activityPane.querySelectorAll('.dash-hero-band, .dash-visual-band, .dash-cards, .dash-lower-band');
     animateSectionReveal(targets);
   }
 
@@ -5125,6 +5295,7 @@ window.tokenMonitor.onSettingsPush?.((next) => {
     needsRender = true;
   }
   if (state.reduceMotion !== previousReduceMotion) needsRender = true;
+  if ('subscriptions' in next || 'subscriptionsUpdatedAt' in next || 'subscriptionsOrphaned' in next) needsRender = true;
   if (state.settings.historyEnabled !== previousSettings?.historyEnabled) needsRender = true;
   const nextMetric = state.settings.dashboardHeatmapMetric || state.settings.heatmapMetric || 'cost';
   if (state.heatmapMetric !== nextMetric) {
@@ -5538,6 +5709,12 @@ dashboardSettings.quotaOrderList?.addEventListener('keydown', event => {
 
 const dashboardSelectControls = [dashboardSettings.ribbonMode, dashboardSettings.flowMode, dashboardSettings.backdrop, dashboardSettings.windowBehavior].map(select =>
   window.TokenMonitorSelectControl?.enhance(select, { align: 'end' }));
+// The drawer builds its forms on demand, so its selects follow the main
+// window's auto-enhancement rather than a fixed list.
+if (els.drawerBody && window.TokenMonitorAppSelects) {
+  const drawerSelects = window.TokenMonitorAppSelects.mount({ document, t, fonts: fontSettingsApi, root: els.drawerBody });
+  window.addEventListener('unload', () => drawerSelects.destroy(), { once: true });
+}
 dashboardSettings.popover?.addEventListener('toggle', event => {
   if (event.newState === 'closed') {
     dashboardSelectControls.forEach(control => control?.close());

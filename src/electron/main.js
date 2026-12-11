@@ -280,7 +280,7 @@ const { stepfunToken } = require('../shared/providers/stepfun/limits');
 const subscriptionDisplay = require('../shared/subscriptionDisplay');
 const { CURRENCY_CODES, normalizeCurrency, resolveEffectiveRates, configureRates } = require('../shared/currency');
 const { normalizeCompactTokenUnits } = require('../shared/compactTokens');
-const { fetchRates, isCacheStale } = require('../shared/exchangeRates');
+const { fetchRates, isCacheStale, cachedRateInfo } = require('../shared/exchangeRates');
 const {
   captureArchivedClientUsage,
   normalizeArchivedClientUsage,
@@ -379,6 +379,7 @@ const {
   createRendererSnapshots,
   createStatsPresentationCache,
   createStatsPublicationBatcher,
+  projectDesktopPlanLabels,
   rendererStats
 } = require('./statsPublisher');
 const { rendererNeedsStatsWhileHidden } = require('./statsPushPolicy');
@@ -388,7 +389,7 @@ const { createSseBlockReader, parseSseBlock } = require('./sseEventReader');
 const { createSyncUploadScheduler, normalizeSyncUploadIntervalMs } = require('./syncUploadScheduler');
 const { createLatestWinsReconciler } = require('./latestWinsReconciler');
 const { createIcloudSyncStore } = require('./icloudSync');
-const { createIcloudSyncRuntime } = require('./icloudSyncRuntime');
+const { createIcloudSyncRuntime, ICLOUD_DEVICE_PUBLISH_INTERVAL_MS } = require('./icloudSyncRuntime');
 
 const {
   classifySettingsChange,
@@ -460,10 +461,12 @@ const { createFullScreenProbe } = require('./edgeDock/fullScreenProbe');
 const {
   normalizeEdgeDockCustomScale,
   normalizeEdgeDockDisplayId,
+  normalizeEdgeDockDisplayPlacements,
   normalizeEdgeDockFloatingX,
   normalizeEdgeDockMode,
   normalizeEdgeDockOffset,
   normalizeEdgeDockSide,
+  edgeDockSideForMode,
   normalizeEdgeDockSize,
   normalizeEdgeDockTriggerRange,
   normalizeEdgeDockBubbleSize
@@ -496,8 +499,7 @@ const {
   normalizeWindowsBackdropMode,
   normalizeWindowsDockBackdropMode
 } = require('./windowsBackdropMode');
-const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAccentActive, windowsBackdropFallback } = require('./windowsBackdrop');
-const { attachWindowsAccentDrag } = require('./windowsAccentDrag');
+const { refreshWindowsBackdrop, syncWindowsBackdrop, windowsAppliedBackdrop, windowsBackdropFallback } = require('./windowsBackdrop');
 const {
   isLiquidGlassBackdrop,
   liquidGlassStyle,
@@ -555,8 +557,8 @@ const SMART_COLLECTION_INTERVAL_MS = 10 * 60 * 1000;
 const DEFAULT_COLLECTION_INTERVAL_MS = 5 * 60 * 1000;
 const HUB_DEFAULT_PORT = 17321;
 const KNOWN_CLIENT_LIST = KNOWN_CLIENTS.split(',').map((id) => ({ id }));
-const DEFAULT_VIEW_LIST = ['home', 'limits', 'tool', 'model', 'project', 'session', 'device', 'trends', 'status'].map((id) => ({ id }));
-const DEFAULT_HOME_MODULE_LIST = ['limits', 'tool', 'model', 'session', 'device', 'trends'].map((id) => ({ id }));
+const DEFAULT_VIEW_LIST = ['home', 'limits', 'tool', 'model', 'project', 'session', 'device', 'trends', 'subscriptions', 'status'].map((id) => ({ id }));
+const DEFAULT_HOME_MODULE_LIST = ['limits', 'tool', 'model', 'session', 'device', 'trends', 'subscriptions'].map((id) => ({ id }));
 const TRAY_OPEN_VIEW_IDS = new Set(['home', 'project', 'session', 'limits', 'trends', 'status']);
 
 let mainWindow = null;
@@ -722,6 +724,7 @@ function defaultSettings() {
     notchSize: 'medium',
     notchCustomScale: 1,
     edgeDockEnabled: false,
+    edgeDockAllDisplays: false,
     edgeDockRefreshEnabled: false,
     edgeDockRunningIndicatorEnabled: true,
     edgeDockMode: 'autoHide',
@@ -736,6 +739,8 @@ function defaultSettings() {
     edgeDockBubbleCustomScale: 1,
     edgeDockCustomScale: 1,
     edgeDockSide: 'right',
+    edgeDockAllDisplaysSide: null,
+    edgeDockDisplayPlacements: {},
     edgeDockFloatingX: null,
     edgeDockOffset: null,
     edgeDockDisplayId: null,
@@ -893,7 +898,7 @@ function resettableSettingsDefaults() {
     'historyIntervalMs', 'sessionContextMetric', 'limitsHistoryOpenMode', 'modelRankingMetric', 'serviceStatusRefreshMs',
     'windowBehavior', 'keepAboveTaskbar', 'floatingBubbleTrigger', 'floatingBubbleContent',
     'hideAppIcon', 'trayContent', 'showTrayProviderBadge',
-    'edgeDockMode', 'edgeDockTriggerRange', 'edgeDockSide', 'edgeDockSize', 'edgeDockCustomScale',
+    'edgeDockMode', 'edgeDockTriggerRange', 'edgeDockAllDisplays', 'edgeDockSide', 'edgeDockSize', 'edgeDockCustomScale',
     'edgeDockBubbleSize', 'edgeDockBubbleCustomScale', 'edgeDockMacBackdrop', 'edgeDockWindowsBackdrop',
     'edgeDockRunningIndicatorEnabled', 'edgeDockWarnColors', 'edgeDockHistoryOpenMode', 'edgeDockHaptic',
     'notchHoverAction', 'notchShape', 'notchSize', 'notchCustomScale',
@@ -1368,7 +1373,7 @@ let settingsLocalLimits = null;
 let settingsLimitsRevision = 0;
 let settingsLimitsPushQueued = false;
 function updateSettingsLocalLimits(limits) {
-  settingsLocalLimits = { deviceId: settings.deviceId, limits, revision: ++settingsLimitsRevision };
+  settingsLocalLimits = projectDesktopPlanLabels({ deviceId: settings.deviceId, limits, revision: ++settingsLimitsRevision });
   if (settingsLimitsPushQueued) return;
   settingsLimitsPushQueued = true;
   // Limit rows commit before probe-finish. Send the result and the final probe
@@ -2412,9 +2417,12 @@ function readSettings() {
     merged.notchCustomLayout = normalizeTrayLayout(merged.notchCustomLayout);
     merged.notchDisplayId = normalizeEdgeDockDisplayId(merged.notchDisplayId);
     merged.edgeDockEnabled = parseBoolean(merged.edgeDockEnabled, false);
+    merged.edgeDockAllDisplays = parseBoolean(merged.edgeDockAllDisplays, false);
     merged.edgeDockRefreshEnabled = parseBoolean(merged.edgeDockRefreshEnabled, false);
     merged.edgeDockRunningIndicatorEnabled = parseBoolean(merged.edgeDockRunningIndicatorEnabled, true);
     merged.edgeDockSide = normalizeEdgeDockSide(merged.edgeDockSide);
+    merged.edgeDockAllDisplaysSide = merged.edgeDockAllDisplaysSide == null ? null : normalizeEdgeDockSide(merged.edgeDockAllDisplaysSide);
+    merged.edgeDockDisplayPlacements = normalizeEdgeDockDisplayPlacements(merged.edgeDockDisplayPlacements);
     merged.edgeDockFloatingX = normalizeEdgeDockFloatingX(merged.edgeDockFloatingX);
     merged.edgeDockOffset = normalizeEdgeDockOffset(merged.edgeDockOffset);
     merged.edgeDockDisplayId = normalizeEdgeDockDisplayId(merged.edgeDockDisplayId);
@@ -2807,11 +2815,12 @@ function applyNativeMaterial(source = settings) {
   syncNativeMaterialVisibility(mainWindow, nativeMaterialOptions(source));
   syncNativeMaterialVisibility(dashboardWindow, nativeMaterialOptions(source, true));
   const windowsMaterial = { enabled: nativeBlurEnabled(source), mode: source.windowsBackdrop };
-  const hadAccent = windowsAccentActive(mainWindow);
+  const previousBackdrop = windowsAppliedBackdrop(mainWindow);
+  const previousFallback = windowsBackdropFallback(mainWindow);
   syncWindowsBackdrop(mainWindow, windowsMaterial);
   syncDashboardWindowsBackdrop(dashboardWindow, source);
   limitsHistoryController?.syncMaterial();
-  return hadAccent !== windowsAccentActive(mainWindow);
+  return previousBackdrop !== windowsAppliedBackdrop(mainWindow) || previousFallback !== windowsBackdropFallback(mainWindow);
 }
 
 function withHistoryPreview(stats, devices) {
@@ -3691,6 +3700,11 @@ const subscriptionQueues = new Map();
 // matching the stamp, which settles it before this is consulted.
 let lastSubscriptionCatchUp = { hub: '', version: '', at: 0 };
 const SUBSCRIPTION_RETRY_MS = 60000;
+// Monotonic version token for local-mode subscription writes so two windows
+// (Widget and Dashboard) saving against the same snapshot cannot silently
+// overwrite each other.
+let localSubscriptionsSeq = 0;
+let localSubscriptionsVersion = '';
 
 function subscriptionsAreShared() {
   return settings?.hubMode === 'client' || settings?.hubMode === 'host' || settings?.hubMode === 'icloud';
@@ -3736,6 +3750,10 @@ function cacheSharedSubscriptions(doc, hub) {
   if (changed) {
     settings.subscriptions = doc.subscriptions;
     settings.subscriptionsCacheHub = hub;
+    if (typeof localSubscriptionsVersion === 'string') {
+      localSubscriptionsSeq += 1;
+      localSubscriptionsVersion = `local:${localSubscriptionsSeq}`;
+    }
     persistSubscriptionState();
   }
   // Cache ownership commits in memory even when disk persistence fails. Only
@@ -3794,8 +3812,10 @@ function hubChangedError() {
 function subscriptionsEndpoint() {
   const { url: hubUrl, secret } = effectiveHubConfig();
   if (!hubUrl) return null;
+  const base = hubUrl.replace(/\/$/, '');
   return {
-    url: `${hubUrl.replace(/\/$/, '')}/api/subscriptions`,
+    url: `${base}/api/subscriptions`,
+    v2Url: `${base}/api/v2/subscriptions`,
     headers: secret ? { authorization: `Bearer ${secret}` } : {}
   };
 }
@@ -3821,7 +3841,7 @@ async function fetchSharedSubscriptions() {
 function staleSubscriptionWriteError(current, hub) {
   const error = new Error('stale_write');
   error.code = 'stale_write';
-  if (current && subscriptionOpIsCurrent(hub)) cacheSharedSubscriptions(current, hub);
+  if (current && subscriptionOpIsCurrent(hub)) error.refreshed = cacheSharedSubscriptions(current, hub);
   return error;
 }
 
@@ -3865,12 +3885,17 @@ async function writeSharedSubscriptionsNow(list, hub, baseUpdatedAt) {
   }
   const endpoint = subscriptionsEndpoint();
   if (!endpoint) throw new Error('hub not configured');
-  const response = await fetchFromHub(endpoint.url, {
+  // Written through the version 2 route. A hub built before plan history,
+  // unbinding, custom services and credits does not have it and stores nothing
+  // (its old route would store the list without them and still answer 200), so
+  // it has to be updated before this device can write.
+  const response = await fetchFromHub(endpoint.v2Url, {
     method: 'PUT',
     headers: { 'content-type': 'application/json', ...endpoint.headers },
     body: JSON.stringify({ subscriptions: list, baseUpdatedAt }),
     signal: AbortSignal.timeout(15_000)
   });
+  if (response.status === 404) throw Object.assign(new Error('hub_outdated'), { code: 'hub_outdated' });
   // Someone else wrote the list since this device last read it. Overwriting would
   // erase their records silently, and they exist nowhere else.
   if (response.status === 409) throw staleSubscriptionWriteError(await response.json().catch(() => null), hub);
@@ -3922,6 +3947,9 @@ function currentHubIdentity() {
 }
 
 function subscriptionDocumentVersion(doc) {
+  if (!subscriptionsAreShared()) {
+    return typeof localSubscriptionsVersion === 'string' ? localSubscriptionsVersion : '';
+  }
   if (!doc) return '';
   return settings?.hubMode === 'icloud'
     ? String(doc.revisionToken || '')
@@ -4010,6 +4038,7 @@ function subscriptionWriteFailureCode(error) {
   if (error?.code === 'rejected') return 'hub_rejected';
   if (error?.code === 'write_failed') return 'write_failed';
   if (error?.code === 'hub_changed') return 'hub_changed';
+  if (error?.code === 'hub_outdated') return 'hub_outdated';
   if (typeof settings !== 'undefined' && settings?.hubMode === 'icloud') {
     return error?.code === 'icloud_unavailable' || error?.code === 'icloud_stopped' || error?.code === 'icloud_adoption_unconfirmed'
       ? error.code
@@ -4112,8 +4141,11 @@ async function refreshSharedSubscriptionsNow({ seedFromLocal = false } = {}) {
         // The seed failed, so the empty document must not stay installed: in
         // shared mode it is what the UI reads, and the user would watch every
         // record they entered vanish with only a console line to explain it.
-        hubSubscriptions = previous;
-        hubSubscriptionsHub = previousHub;
+        // Only that document, though: another hub's may have replaced it since.
+        if (hubSubscriptions === doc) {
+          hubSubscriptions = previous;
+          hubSubscriptionsHub = previousHub;
+        }
         throw error;
       }
     }
@@ -4211,6 +4243,10 @@ async function saveSubscriptions(list, base) {
   // configured, and the write it guards is the one that never reaches a hub.
   if (String(base?.hub || '') !== currentHubIdentity()) throw hubChangedError();
   if (!subscriptionsAreShared()) {
+    if (typeof localSubscriptionsVersion === 'string' && localSubscriptionsVersion
+      && String(base?.updatedAt || '') !== localSubscriptionsVersion) {
+      throw Object.assign(new Error('stale_write'), { code: 'stale_write' });
+    }
     settings.subscriptions = subscriptionDisplay.normalizeSubscriptions(list, { currencyApi: { normalizeCurrency } });
     // Editing here makes the list this device's own again, so a later hub join
     // offers these records instead of treating them as some other hub's cache.
@@ -4222,6 +4258,10 @@ async function saveSubscriptions(list, base) {
       const error = new Error('settings write failed');
       error.code = 'write_failed';
       throw error;
+    }
+    if (typeof localSubscriptionsVersion === 'string') {
+      localSubscriptionsSeq += 1;
+      localSubscriptionsVersion = `local:${localSubscriptionsSeq}`;
     }
     pluginRuntime?.refreshBusinessData();
     return settingsForRenderer();
@@ -4329,6 +4369,7 @@ async function startIcloudCollector() {
     store,
     deviceId: settings.deviceId,
     retiredDeviceIds: settings.icloudRetiredDeviceIds || [],
+    devicePublishIntervalMs: ICLOUD_DEVICE_PUBLISH_INTERVAL_MS,
     historyEnabled: () => settings?.historyEnabled !== false,
     staleAfterMs: 10 * 60 * 1000,
     onStats: (stats) => {
@@ -4483,10 +4524,11 @@ function startSyncCollector() {
   const syncUploadScheduler = createSyncUploadScheduler({
     intervalMs: syncUploadIntervalMs(),
     upload: postToHub,
+    canUpload: () => !isExternalAgentActive(),
     onError: (error) => console.log(`[sync-collector] post failed: ${error.message}`)
   });
   const sink = {
-    async enqueue(summary, revision) {
+    async enqueue(summary, revision, deferUpload) {
       seedInitialLimitProviders(summary);
       if (isExternalAgentActive()) { usageTransform.forget(); return; }
       const visibleSummary = {
@@ -4500,7 +4542,7 @@ function startSyncCollector() {
         generation: hubModeGeneration,
         widgetProducerOwner
       });
-      await syncUploadScheduler.enqueue(visibleSummary, revision);
+      await syncUploadScheduler.enqueue(visibleSummary, revision, deferUpload);
     },
     flush: () => syncUploadScheduler.flush(),
     stop: () => syncUploadScheduler.stop()
@@ -4676,10 +4718,18 @@ function injectLocalDeviceStatus(stats) {
   if (mode !== 'local') {
     snapshotLocalDevices.set(stats, { localDevice: lastCollectedDevice });
     delete stats.localFixedRangeRevision;
-    if (settings?.hubMode === 'client' && ownsUsageRuntime() && lastCollectedDevice?.nativeRanges
+    const icloud = settings?.hubMode === 'icloud';
+    if ((settings?.hubMode === 'client' || icloud) && ownsUsageRuntime() && lastCollectedDevice
       && stats.devices.some(device => device.deviceId === lastCollectedDevice.deviceId
         && device.updatedAt === lastCollectedDevice.updatedAt)) {
-      stats.localFixedRangeRevision = JSON.stringify([lastCollectedDevice.deviceId, lastCollectedDevice.updatedAt]);
+      const { deviceId, updatedAt, nativeRanges } = lastCollectedDevice;
+      if (nativeRanges) stats.localFixedRangeRevision = JSON.stringify([deviceId, updatedAt]);
+      // The cloud revision may still describe an older scan during the queued
+      // write. The captured local scan owns this device's detail for these stats.
+      if (icloud && stats.fixedRangeRevisions && Object.hasOwn(stats.fixedRangeRevisions, deviceId)) {
+        const { [deviceId]: _published, ...remoteRevisions } = stats.fixedRangeRevisions;
+        stats.fixedRangeRevisions = remoteRevisions;
+      }
     }
   }
   return stats;
@@ -5607,6 +5657,9 @@ function settingsForRenderer() {
     expose: ['hubHostSecret', 'secret']
   });
   const rendererSettings = { ...settings };
+  rendererSettings.edgeDockSide = edgeDockSideForMode(settings);
+  delete rendererSettings.edgeDockAllDisplaysSide;
+  delete rendererSettings.edgeDockDisplayPlacements;
   delete rendererSettings.icloudRetiredDeviceIds;
   delete rendererSettings.icloudWriterId;
   delete rendererSettings.limitAccountPresentationCacheIdentity;
@@ -5621,7 +5674,7 @@ function settingsForRenderer() {
   const locale = trayMenuLocale();
   return {
     ...rendererSettings,
-    windowsAccentActive: windowsAccentActive(mainWindow),
+    windowsAppliedBackdrop: windowsAppliedBackdrop(mainWindow),
     windowsBackdropFallback: windowsBackdropFallback(mainWindow),
     syncContentStatus: getSyncContentRuntime().status(),
     locale,
@@ -5654,7 +5707,7 @@ function settingsForRenderer() {
     limitAccountForms: limitAccountFormsForRenderer(),
     limitConnectionSources: limitConnectionSourcesForRenderer(),
     currencyRatesEffective: effectiveRates || resolveEffectiveRates(rateCache?.rates || {}, settings?.currencyRates || {}),
-    currencyRateInfo: rateCache ? { source: rateCache.source, date: rateCache.date, fetchedAt: rateCache.fetchedAt } : null,
+    currencyRateInfo: cachedRateInfo(rateCache, normalizeCurrency(settings.currency)),
     windowToggleShortcutStatus: currentWindowToggleShortcutStatus(),
     networkProxySource: networkProxySource(settings, process.env)
   };
@@ -6540,7 +6593,12 @@ function ensureEdgeDockController() {
     },
     // The same setting the widget's rate readout toggles, so both stay in step.
     onToggleRateMode: toggleDockRateMode,
-    onPlacementChange: ({ side, offset, displayId, floatingX }) => {
+    onPlacementChange: ({ side, offset, displayId, floatingX }, { allDisplays }) => {
+      if (allDisplays) {
+        settings.edgeDockDisplayPlacements[displayId] = { side, offset, floatingX };
+        saveSettings();
+        return;
+      }
       settings.edgeDockSide = normalizeEdgeDockSide(side);
       settings.edgeDockFloatingX = normalizeEdgeDockFloatingX(floatingX);
       settings.edgeDockOffset = normalizeEdgeDockOffset(offset);
@@ -6731,8 +6789,11 @@ function setEdgeDockFromMenu(patch = {}) {
   if (patch.edgeDockEnabled !== undefined) settings.edgeDockEnabled = parseBoolean(patch.edgeDockEnabled, false);
   if (patch.edgeDockMode !== undefined) settings.edgeDockMode = normalizeEdgeDockMode(patch.edgeDockMode);
   if (patch.edgeDockSide !== undefined) {
-    settings.edgeDockSide = normalizeEdgeDockSide(patch.edgeDockSide);
-    settings.edgeDockFloatingX = null;
+    if (settings.edgeDockAllDisplays === true) settings.edgeDockAllDisplaysSide = normalizeEdgeDockSide(patch.edgeDockSide);
+    else {
+      settings.edgeDockSide = normalizeEdgeDockSide(patch.edgeDockSide);
+      settings.edgeDockFloatingX = null;
+    }
   }
   saveSettings();
   // Also re-syncs the dock itself (pushSettingsToRenderer → syncEdgeDock).
@@ -6919,7 +6980,7 @@ function ensureTray() {
         notchHideSummaryInFullScreen: settings?.notchHideSummaryInFullScreen,
         edgeDockEnabled: settings?.edgeDockEnabled === true,
         edgeDockMode: settings?.edgeDockMode,
-        edgeDockSide: settings?.edgeDockSide,
+        edgeDockSide: edgeDockSideForMode(settings || {}),
         viewEnabled: {
           home: true,
           project: settings?.projectsEnabled !== false,
@@ -8048,7 +8109,6 @@ function createWindow(boundsOverride, options = {}) {
   const popoverReveal = options.popoverReveal;
   mainWindowPopoverReveal = popoverReveal || null;
   mainWindowChrome = { collapsedFloatingBubble };
-  if (!collapsedFloatingBubble) attachWindowsAccentDrag(win, screen, () => !settings?.trayMode && windowsAccentActive(win));
   applyMacSpaceBehavior();
   applyWindowsChrome(win, { round: true });
   suppressLinuxSystemContextMenu(win);
@@ -8232,7 +8292,7 @@ function replaceMainWindow(bounds, options = {}) {
     const next = mainWindow;
     if (process.platform === 'win32') {
       if (windowsBackdropFallback(old) !== windowsBackdropFallback(next)
-        || windowsAccentActive(old) !== windowsAccentActive(next)) pushSettingsToRenderer();
+        || windowsAppliedBackdrop(old) !== windowsAppliedBackdrop(next)) pushSettingsToRenderer();
       sendFloatingBubbleState();
       if (old?.isMinimized()) next.minimize();
       else if (old?.isVisible()) {
@@ -8677,28 +8737,47 @@ app.whenReady().then(() => {
   // The dock alone is re-synced rather than pushing the settings: the renderer
   // already holds what it wrote back, and a push would re-render the form the
   // user is editing.
-  ipcMain.handle('subscriptions:adoptOrphans', async () => {
+  // Notify the other document window (Dashboard <-> Main widget) without
+  // pushing back to the sender, which already holds the saved snapshot and may
+  // still have an editor open.
+  function notifyPeerWindowOfSubscriptions(sender, payload) {
+    const targets = [mainWindow, dashboardWindow];
+    for (const win of targets) {
+      if (!win || win.isDestroyed() || win.webContents === sender) continue;
+      try { win.webContents.send('settings:push', payload); } catch (_) {}
+    }
+  }
+
+  ipcMain.handle('subscriptions:adoptOrphans', async (event) => {
     try {
       const next = await adoptOrphanedSubscriptions();
       syncDockSurfaces();
+      notifyPeerWindowOfSubscriptions(event.sender, next);
       return next;
     } catch (error) {
+      if (error?.refreshed) notifyPeerWindowOfSubscriptions(event.sender, settingsForRenderer());
       throw new Error(subscriptionWriteFailureCode(error), { cause: error });
     }
   });
 
-  ipcMain.handle('subscriptions:discardOrphans', () => {
+  ipcMain.handle('subscriptions:discardOrphans', (event) => {
     const next = discardOrphanedSubscriptions();
     syncDockSurfaces();
+    notifyPeerWindowOfSubscriptions(event.sender, next);
     return next;
   });
 
-  ipcMain.handle('subscriptions:save', async (_event, subscriptions, base) => {
+  ipcMain.handle('subscriptions:save', async (event, subscriptions, base) => {
     try {
       const next = await saveSubscriptions(subscriptions, base);
       syncDockSurfaces();
+      notifyPeerWindowOfSubscriptions(event.sender, next);
       return next;
     } catch (error) {
+      // A 409 conflict caches the Hub's newer list before throwing; push it to
+      // the peer window too, because later stats frames carrying that version
+      // will match the main-process cache and skip another refresh.
+      if (error?.refreshed) notifyPeerWindowOfSubscriptions(event.sender, settingsForRenderer());
       // The renderer has to tell "another device won" apart from "the hub is
       // down": one means re-read and redo, the other means try again later. Only
       // the message survives the IPC boundary, so the code goes in it.
@@ -8989,6 +9068,7 @@ app.whenReady().then(() => {
     // The history card writes its own window choice per provider; anything else
     // saved here keeps the stored value rather than clearing it.
     if (patch.limitsHistoryWindows !== undefined) normalizedPatch.limitsHistoryWindows = normalizeLimitsHistoryWindows(patch.limitsHistoryWindows);
+    const edgeDockAllDisplays = parseBoolean(patch.edgeDockAllDisplays ?? settings.edgeDockAllDisplays, false);
     settings = normalizeWindowBehaviorSettings({
       ...settings,
       ...normalizedPatch,
@@ -9063,10 +9143,14 @@ app.whenReady().then(() => {
       notchCustomLayout: normalizeTrayLayout(patch.notchCustomLayout ?? settings.notchCustomLayout),
       notchDisplayId: normalizeEdgeDockDisplayId(patch.notchDisplayId ?? settings.notchDisplayId),
       edgeDockEnabled: parseBoolean(patch.edgeDockEnabled ?? settings.edgeDockEnabled, false),
+      edgeDockAllDisplays,
       edgeDockRefreshEnabled: parseBoolean(patch.edgeDockRefreshEnabled ?? settings.edgeDockRefreshEnabled, false),
       edgeDockRunningIndicatorEnabled: parseBoolean(patch.edgeDockRunningIndicatorEnabled ?? settings.edgeDockRunningIndicatorEnabled, true),
-      edgeDockSide: normalizeEdgeDockSide(patch.edgeDockSide ?? settings.edgeDockSide),
-      edgeDockFloatingX: patch.edgeDockSide !== undefined ? null : normalizeEdgeDockFloatingX(settings.edgeDockFloatingX),
+      edgeDockSide: normalizeEdgeDockSide((edgeDockAllDisplays ? undefined : patch.edgeDockSide) ?? settings.edgeDockSide),
+      edgeDockAllDisplaysSide: edgeDockAllDisplays && patch.edgeDockSide != null
+        ? normalizeEdgeDockSide(patch.edgeDockSide) : settings.edgeDockAllDisplaysSide,
+      edgeDockDisplayPlacements: settings.edgeDockDisplayPlacements,
+      edgeDockFloatingX: patch.edgeDockSide !== undefined && !edgeDockAllDisplays ? null : normalizeEdgeDockFloatingX(settings.edgeDockFloatingX),
       edgeDockOffset: normalizeEdgeDockOffset(patch.edgeDockOffset ?? settings.edgeDockOffset),
       edgeDockDisplayId: normalizeEdgeDockDisplayId(patch.edgeDockDisplayId ?? settings.edgeDockDisplayId),
       edgeDockMode: normalizeEdgeDockMode(patch.edgeDockMode ?? settings.edgeDockMode),
@@ -9595,7 +9679,8 @@ app.whenReady().then(() => {
     if (snapshotSource != null && snapshotSource !== hubModeGeneration) return null;
     return readSessionDetailForPlatform({
       client, sessionId, period, sessionCost, reasonixSessionRef,
-      customScanPaths: client === 'codex' ? { codex: settings?.customScanPaths?.codex } : undefined
+      customScanPaths: client === 'codex' || client === 'antigravity'
+        ? { [client]: settings?.customScanPaths?.[client] } : undefined
     }, {
       lookupModelPricing, getPricingRevision: () => pricingFingerprint({ pricingPath: customPricingPath() })
     });
