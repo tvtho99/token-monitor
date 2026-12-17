@@ -181,8 +181,7 @@
 
     function accountLabel(sub, account, peerGroup = null) {
       const maskEmail = deps.getSettings()?.maskLimitAccountEmails === true;
-      if (subscriptionApi.isCustomProvider(sub.provider)) return accountIdentityApi.customSubscriptionAccountLabel(sub, maskEmail);
-      if (!subscriptionApi.isBoundSubscription(sub)) return '';
+      if (!subscriptionApi.isBoundSubscription(sub)) return accountIdentityApi.manualSubscriptionAccountLabel(sub, maskEmail);
       const entry = peerGroup?.bySubId?.get(sub.id);
       const identity = entry?.identity || accountIdentityFor(sub, account);
       const resolvedPeers = peerGroup?.peers?.length ? peerGroup.peers : [identity];
@@ -243,10 +242,10 @@
       return subscriptionApi.amountUsd({ amountMinor, currency }, deps.currencyApi);
     }
 
-    function textRow(nameText, subText, { tags = [], nameClass = '', urgent = false } = {}) {
+    function textRow(nameText, subText, { tags = [], urgent = false } = {}) {
       const main = el('span', 'subs-row-main');
       const name = el('span', 'subs-row-name');
-      name.append(el('span', nameClass, nameText), ...tags);
+      name.append(el('span', '', nameText), ...tags);
       main.append(name);
       if (subText) {
         const sub = el('span', 'subs-row-sub');
@@ -652,9 +651,10 @@
     function chargeRowLabels(sub, baseSub) {
       const t = deps.t;
       const service = subscriptionText.serviceLabel(sub, t);
-      if (!view.multiAccountIds?.has(sub.id)) return { title: service, sub: baseSub };
-      const accounts = view.accounts || [];
-      const account = subscriptionApi.isBoundSubscription(sub) ? subscriptionApi.matchProviderAccount(sub, accounts) : null;
+      const bound = subscriptionApi.isBoundSubscription(sub);
+      const namedUnbound = !bound && sub.customAccountName && !subscriptionApi.isCustomProvider(sub.provider);
+      if (!namedUnbound && !view.multiAccountIds?.has(sub.id)) return { title: service, sub: baseSub };
+      const account = bound ? subscriptionApi.matchProviderAccount(sub, view.accounts || []) : null;
       const peers = view.peersBySubId?.get(sub.id) || null;
       const label = accountLabel(sub, account, peers) || String(sub.note || '').trim();
       if (!label || label === service) return { title: service, sub: baseSub };
@@ -809,7 +809,7 @@
       const tags = [];
       if (plan.planName && name !== plan.planName) tags.push(subscriptionUi.planTag(plan.planName));
       if (status === 'topup' && name !== t('settings.subscriptions.kindTopUp')) tags.push(subscriptionUi.planTag(t('settings.subscriptions.kindTopUp'), 'topup'));
-      if (unbound) tags.push(subscriptionUi.planTag(t('subscriptions.settings.bind'), 'warn'));
+      if (unbound) tags.push(subscriptionUi.planTag(t('subscriptions.summary.unbound')));
       const parts = [];
       let urgent = false;
       const balance = status === 'topup' ? topUpBalance(sub, account, today) : null;
@@ -835,7 +835,7 @@
       row.type = 'button';
       row.dataset.subscriptionId = sub.id;
       row.addEventListener('click', () => deps.openSubscriptionDrawer({ id: sub.id }));
-      const main = textRow(name, parts.join(' · '), { tags, nameClass: unbound ? 'is-unbound' : '', urgent });
+      const main = textRow(name, parts.join(' · '), { tags, urgent });
       if (subscriptionApi.isBoundSubscription(sub) && subscriptionApi.needsRebinding(sub, accounts)) {
         main.append(el('span', 'subs-row-sub dash-subs-warn', t('settings.subscriptions.needsRebind')));
       }
@@ -1053,6 +1053,7 @@
         nodes.push(el('div', 'dash-glass-card dash-subs-banner is-error', t(viewState.syncError)));
       }
       const orphans = deps.getSettings()?.subscriptionsOrphaned || [];
+      const noticeHub = versionBase().hub;
       if (orphans.length > 0) {
         const notice = el('div', 'dash-glass-card dash-subs-banner');
         notice.append(el('span', '', t('settings.subscriptions.orphanNotice', { count: orphans.length })));
@@ -1060,11 +1061,11 @@
         const adopt = el('button', 'dash-subs-add', t('settings.subscriptions.orphanAdopt'));
         adopt.dataset.icon = 'plus';
         adopt.type = 'button';
-        adopt.addEventListener('click', () => orphanAction(() => window.tokenMonitor.adoptOrphanedSubscriptions()));
+        adopt.addEventListener('click', () => orphanAction(() => window.tokenMonitor.adoptOrphanedSubscriptions(noticeHub)));
         const discard = el('button', 'dash-subs-add is-quiet', t('settings.subscriptions.orphanDiscard'));
         discard.dataset.icon = 'trash';
         discard.type = 'button';
-        discard.addEventListener('click', () => orphanAction(() => window.tokenMonitor.discardOrphanedSubscriptions()));
+        discard.addEventListener('click', () => orphanAction(() => window.tokenMonitor.discardOrphanedSubscriptions(noticeHub)));
         btns.append(adopt, discard);
         notice.append(btns);
         nodes.push(notice);

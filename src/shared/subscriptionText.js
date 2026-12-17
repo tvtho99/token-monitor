@@ -44,12 +44,9 @@
   }
 
   function recordRowTitle(subscription, accountLabel, planName, t) {
-    if (subscriptionApi.isCustomProvider(subscription.provider)) {
-      return accountLabel || planName || t(subscriptionApi.isTopUp(subscription)
-        ? 'settings.subscriptions.kindTopUp' : 'subscriptions.plans.untitled');
-    }
-    if (!subscriptionApi.isBoundSubscription(subscription)) return t('subscriptions.binding.unbound');
-    return accountLabel || planName || serviceLabel(subscription, t);
+    if (accountLabel || planName) return accountLabel || planName;
+    if (subscriptionApi.isBoundSubscription(subscription)) return serviceLabel(subscription, t);
+    return t(subscriptionApi.isTopUp(subscription) ? 'settings.subscriptions.kindTopUp' : 'subscriptions.plans.untitled');
   }
 
   function serviceColor(subscription, brandColors) {
@@ -156,7 +153,8 @@
   function recordSummary(t, currencyApi, locale, record, today, accountLabel) {
     const rows = [];
     const custom = subscriptionApi.isCustomProvider(record.provider);
-    const account = { key: 'account', label: t(custom ? 'settings.subscriptions.customAccountName' : 'settings.subscriptions.account'), value: accountLabel || t('subscriptions.summary.unbound'), muted: !accountLabel };
+    const usesAccountName = custom || (Boolean(accountLabel) && !subscriptionApi.isBoundSubscription(record));
+    const account = { key: 'account', label: t(usesAccountName ? 'settings.subscriptions.customAccountName' : 'settings.subscriptions.account'), value: accountLabel || t('subscriptions.summary.unbound'), muted: !accountLabel };
     if (subscriptionApi.isTopUp(record)) {
       const last = subscriptionApi.lastTopUp(record);
       if (last) {

@@ -215,6 +215,7 @@ function createEdgeDockController(deps) {
       for (const { dock } of docks.values()) dock.notifyHistoryChanged();
     },
     isRunning: () => docks.size > 0,
+    isInteracting: () => [...docks.values()].some(({ dock }) => dock.isInteracting()),
     limitsVisible: () => [...docks.values()].some(({ dock }) => dock.limitsVisible()),
     owns: (win) => [...docks.values()].some(({ dock }) => dock.owns(win)),
     allowsAgySwitcher: (event, visibleOnly = true) => [...docks.values()].some(({ dock }) => dock.allowsAgySwitcher(event, visibleOnly)),
@@ -259,6 +260,7 @@ function createDisplayDock(deps, fixedDisplay) {
     cardSpring = CARD_SPRING,
     onPlacementChange,
     onWebSurfaceChanged = () => {},
+    onCardPageLoaded,
     applyShapeMask,
     installNonActivatingInput = () => {},
     keepStationaryAcrossSpaces = () => false,
@@ -283,6 +285,7 @@ function createDisplayDock(deps, fixedDisplay) {
 
   const windows = { peek: null, rail: null, bubble: null };
   const spendTooltip = createSpendTooltip({ platform, rendererDir, installNonActivatingInput, keepStationaryAcrossSpaces, logger });
+  const requestedPages = new WeakSet();
   const ready = { peek: false, rail: false, bubble: false };
   const visibleTargets = { peek: false, rail: false, bubble: false };
   const surfaceHidden = { peek: false, rail: true, bubble: true };
@@ -308,6 +311,9 @@ function createDisplayDock(deps, fixedDisplay) {
   // card never paints into a window still at the previous card's size.
   let bubblePlaced = null;
   let bubbleShapeFailed = false;
+  // The last fixed Windows card host each window was asked for, with the bounds it
+  // read back (see placeSurface).
+  const fixedHostRequests = new WeakMap();
   let bubbleVisible = false;
   let bubbleReveal = 0;
   let railVisible = false;
@@ -583,7 +589,7 @@ function createDisplayDock(deps, fixedDisplay) {
     const revealing = visible && !visibleTargets[surface];
     visibleTargets[surface] = visible;
     onWebSurfaceChanged();
-    const ignore = !(visible && (surface !== 'peek' || peekTakesPointer()));
+    const ignore = !visible || (surface === 'peek' && !peekTakesPointer()) || shapes[surface]?.staged === true;
     if (surface === 'peek') setPeekIgnoresMouse(win, ignore, visible);
     else if (surface === 'rail' && platform === 'darwin') syncRailPointer();
     else if (surface === 'bubble' && platform === 'darwin') syncBubblePointer();
@@ -762,6 +768,7 @@ function createDisplayDock(deps, fixedDisplay) {
   }
 
   function showPeekWindow(visible, duration) {
+    if (visible) loadSurfacePage('peek');
     peekTargetVisible = visible;
     setVisible('peek', visible && !peekPaintPending, peekPaintPending ? 0 : duration);
   }
@@ -925,9 +932,22 @@ function createDisplayDock(deps, fixedDisplay) {
     win.webContents.setZoomMode('isolated');
     win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     win.webContents.on('will-navigate', (event) => event.preventDefault());
+    // A deferred navigation can reset the blank document's zoom to 1.
+    // Restore the current fitted size before the page measures its first card.
+    win.webContents.on('did-navigate', () => {
+      if (windows[surface] !== win) return;
+      win.webContents.setZoomMode('isolated');
+      win.webContents.setZoomFactor(surface === 'bubble' ? bubbleScale() : dockScale());
+    });
+    if (surface === 'bubble' && onCardPageLoaded) {
+      win.webContents.once('did-finish-load', () => {
+        if (windows.bubble === win) onCardPageLoaded(win.webContents.getProcessId());
+      });
+    }
     win.webContents.on('did-finish-load', () => {
-      // Shared renderers can retain an opaque canvas despite transparent:true.
-      if (mac) win.setBackgroundColor('#00000000');
+      // A shared renderer can retain an opaque background after navigation.
+      // Windows exposes the full canvas while the card's native clip is lifted.
+      win.setBackgroundColor('#00000000');
       ready[surface] = true;
       lastSent[surface] = '';
       if (surface === 'rail' && railUnfurlPending && railVisible) startRailUnfurl();
@@ -948,9 +968,21 @@ function createDisplayDock(deps, fixedDisplay) {
         onWebSurfaceChanged();
       }
     });
-    win.loadFile(path.join(rendererDir, 'edgeDock', 'index.html'), { query: { surface, platform } })
-      .catch((error) => logger(`[edge-dock] ${surface} load failed: ${error.message}`));
     return win;
+  }
+
+  // Keep native placement and material ready, but only start each auxiliary
+  // document on first use. The existing ready handshake sends the latest
+  // state even when the pointer moves to another cell during navigation.
+  function loadSurfacePage(surface) {
+    const win = windows[surface];
+    if (!alive(win) || requestedPages.has(win)) return;
+    requestedPages.add(win);
+    win.loadFile(path.join(rendererDir, 'edgeDock', 'index.html'), { query: { surface, platform } })
+      .catch((error) => {
+        requestedPages.delete(win);
+        logger(`[edge-dock] ${surface} load failed: ${error.message}`);
+      });
   }
 
   function attachWindowsBackdrop(surface, win) {
@@ -1084,7 +1116,7 @@ function createDisplayDock(deps, fixedDisplay) {
   // Moves a surface and, when its silhouette changed, re-derives the shape: the
   // mask is applied in the same tick as the bounds change so the material is
   // never visible as a rectangle, and the renderer is re-rendered with the path.
-  function placeSurface(surface, bounds) {
+  function placeSurface(surface, bounds, fixedHost = false) {
     const win = windows[surface];
     if (!alive(win) || !bounds) return;
     if (parks(surface)) placed[surface] = { ...bounds };
@@ -1095,24 +1127,43 @@ function createDisplayDock(deps, fixedDisplay) {
     }
     const { x, y, width, height } = bounds;
     const previousBounds = win.getBounds();
-    if (previousBounds.x !== x || previousBounds.y !== y || previousBounds.width !== width || previousBounds.height !== height) {
-      win.setBounds({ x, y, width, height });
-    }
-    const side = layout()?.side || placement().side;
     const currentDisplay = display();
     const displayKey = `${currentDisplay?.id ?? ''}:${currentDisplay?.scaleFactor ?? ''}`;
+    // At fractional scales Chromium can read back a DIP rect one off from the
+    // request. Treat the host as placed while it still reads back the same.
+    const applied = fixedHost ? fixedHostRequests.get(win) : null;
+    const hostInPlace = applied?.displayKey === displayKey && sameRect(applied.request, bounds)
+      && sameRect(applied.readback, previousBounds);
+    if (!fixedHost && surface === 'bubble') fixedHostRequests.delete(win);
+    if (!hostInPlace && !sameRect(previousBounds, bounds)) {
+      const request = { x, y, width, height };
+      win.setBounds(request);
+      if (fixedHost) fixedHostRequests.set(win, { displayKey, request, readback: win.getBounds() });
+    }
+    const side = layout()?.side || placement().side;
     const key = `${displayKey}:${side}:${surface === 'rail' ? `${railMorphProgress()}${railUnfurl ? `:u${railBodyLength(height)}` : ''}` : ''}:${width}x${height}:${bounds.tailY ?? ''}:${bounds.cardY ?? ''}:${bounds.cardHeight ?? ''}:${bounds.contentY ?? ''}:${bounds.contentHeight ?? ''}:${surface === 'peek' ? `${peekMode}${peekMode === 'handle' ? `:${handleSize().width}x${handleSize().length}` : ''}` : ''}`;
-    if (shapes[surface]?.key === key) return;
+    const staged = bounds.staged === true;
+    const wasStaged = shapes[surface]?.staged === true;
+    const shapeKey = staged ? key + 'moving' : key;
+    if (shapes[surface]?.key === shapeKey) {
+      // The page kept its shape this frame, so the trailing glass catches up.
+      if (staged) backdrops.get(win)?.update(backdropShapes.get(win));
+      return;
+    }
     const built = commandsFor(surface, bounds, side);
     const closed = Array.isArray(built) ? built : built.closed;
     const outline = Array.isArray(built) ? built : built.outline;
     if (surface === 'rail' && platform === 'darwin') railHitPolygons = toPolygons(closed);
-    shapes[surface] = { key, width, height, d: toSvgPath(closed), outline: toSvgPath(outline),
+    shapes[surface] = { key: shapeKey, width, height, d: toSvgPath(closed), outline: toSvgPath(outline),
+      ...(staged ? { staged } : {}),
       ...(surface === 'rail' && railUnfurl ? { body: railBody(height) } : {}),
       ...(surface === 'bubble' ? { contentBounds: { y: bounds.cardY, height: bounds.cardHeight },
         contentTarget: { y: bounds.contentY, height: bounds.contentHeight } } : {}) };
+    // Chromium presents the sent shape after the native underlay. While
+    // moving, give the helper the preceding frame. Flush on entry or rest.
+    const previousShape = staged && backdropShapes.get(win);
     backdropShapes.set(win, { key, commands: closed });
-    backdrops.get(win)?.update(backdropShapes.get(win));
+    backdrops.get(win)?.update(previousShape || backdropShapes.get(win));
     if (glasses[surface] && (surface !== 'peek' || peekMode === 'refresh') && shapeGlass(surface, closed, width, height)) {
       // Shaped Liquid Glass needs no mask.
     } else if (builtGlass && platform === 'darwin' && nativeMaterial[surface]) {
@@ -1132,7 +1183,17 @@ function createDisplayDock(deps, fixedDisplay) {
       let shaped = false;
       try {
         if (win.setShape && !(surface === 'bubble' && bubbleShapeFailed)) {
-          win.setShape(shapeRectsFromPolygons(toPolygons(closed), width, height));
+          // While moving over the rail, let Chromium clip the fill and reading in
+          // one frame. The stage itself must never intercept background clicks.
+          if (staged) {
+            if (!wasStaged) {
+              win.setIgnoreMouseEvents(true);
+              win.setShape([]);
+            }
+          } else {
+            win.setShape(shapeRectsFromPolygons(toPolygons(closed), width, height));
+            if (wasStaged) win.setIgnoreMouseEvents(!visibleTargets.bubble);
+          }
           shaped = true;
         }
       } catch (error) {
@@ -1140,6 +1201,7 @@ function createDisplayDock(deps, fixedDisplay) {
       }
       if (surface === 'bubble' && !shaped && !bubbleShapeFailed) {
         bubbleShapeFailed = true;
+        if (staged || wasStaged) win.setIgnoreMouseEvents(!visibleTargets.bubble);
         cancelBubbleMotion();
         // Remove any previously accepted region before using a small rectangle.
         try { win.setShape?.([]); } catch {
@@ -1155,6 +1217,7 @@ function createDisplayDock(deps, fixedDisplay) {
           shapes.bubble = null;
           win.destroy();
           windows.bubble = createSurface('bubble', builtMaterial);
+          loadSurfacePage('bubble');
         }
         paintBubble(layout().bubble);
         return;
@@ -1272,6 +1335,8 @@ function createDisplayDock(deps, fixedDisplay) {
     builtMaterial = materialKey;
     builtGlass = materialKey !== 'none';
     for (const surface of SURFACES) windows[surface] = createSurface(surface, materialKey);
+    loadSurfacePage('rail');
+    setVisible('bubble', false, 0);
     intent.retract();
     // An always-visible dock stays revealed across a rebuild; the new rail
     // window picks this up when its page finishes loading. Before the first
@@ -1433,22 +1498,28 @@ function createDisplayDock(deps, fixedDisplay) {
 
   function showBubble(cellIndex) {
     if (bubbleCell !== cellIndex) spendTooltip.close();
-    if (!bubbleVisible) bubbleReveal += 1;
+    if (!bubbleVisible) {
+      bubbleReveal += 1;
+      // A reveal starts transparent: placing it under a dismissal still fading
+      // out would move the previous reading to the new position.
+      if (alive(windows.bubble) && windows.bubble.getOpacity() > 0) setVisible('bubble', false, 0);
+    }
     bubbleCell = cellIndex;
+    loadSurfacePage('bubble');
     // Reopening the card that was last shown produces the same payload as the
     // one already sent, which the render de-duplication would swallow, and then
-    // nothing would ever report a size to reveal it. Send it again, and reveal
+    // nothing would ever report a size to reveal it. Send it again, and place it
     // straight away when the window is already sized for this card.
-    lastSent.bubble = '';
-    render('bubble');
-    render('rail');
     const cellId = cells[cellIndex]?.id;
     if (cellId && bubblePlaced?.cellId === cellId && bubblePlaced.historyAnchor === undefined) {
       bubbleHeight = bubblePlaced.height;
       placeBubble();
     }
-    // Positioned and revealed once the renderer reports its content height, so
-    // the card never appears at a stale size or position.
+    lastSent.bubble = '';
+    render('bubble');
+    render('rail');
+    // Positioned once the renderer reports its content height and revealed once
+    // that reading has painted, so the card never appears stale or empty.
   }
 
   function invalidateBubblePlacement() {
@@ -1484,9 +1555,22 @@ function createDisplayDock(deps, fixedDisplay) {
     bubbleMotion = null;
   }
 
-  function paintBubble(frame, target = frame) {
+  function paintBubble(frame, target = frame, moving = false) {
+    // Resizing the transparent HWND can stall Chromium and expose unpainted rows.
+    // Keep its canvas stable, including across rapid reversals. If shaping failed
+    // the rectangular fallback must still fit the card.
+    const host = platform === 'win32' && !bubbleShapeFailed ? display()?.workArea : null;
+    if (host) {
+      const height = Math.min(frame.height, host.height);
+      const y = Math.max(host.y, Math.min(frame.y, host.y + host.height - height));
+      if (y !== frame.y || height !== frame.height) frame = { ...frame, y, height, tailY: frame.tailY + frame.y - y };
+    }
     bubbleFrame = frame;
-    placeSurface('bubble', { ...cardCanvasBounds(frame, target), tailY: frame.tailY });
+    const bounds = { ...cardCanvasBounds(frame, target), tailY: frame.tailY };
+    if (host) Object.assign(bounds, { y: host.y, height: host.height, cardY: frame.y - host.y, contentY: target.y - host.y });
+    // On entry return input to the exact native region, even mid-spring.
+    if (host && moving && !rectContains(frame, screen.getCursorScreenPoint())) bounds.staged = true;
+    placeSurface('bubble', bounds, Boolean(host));
     syncBubblePointer();
   }
 
@@ -1497,7 +1581,7 @@ function createDisplayDock(deps, fixedDisplay) {
     // The silhouette and its shared content layer follow one spring.
     // Rapid retargets preserve the outline's velocity.
     advanceCardFrame(motion, elapsed, cardSpring, done);
-    paintBubble(motion.frame, motion.to);
+    paintBubble(motion.frame, motion.to, !done);
     if (done) cancelBubbleMotion();
   }
 
@@ -1525,10 +1609,9 @@ function createDisplayDock(deps, fixedDisplay) {
     } else {
       paintBubble(target);
     }
-    if (!bubbleVisible) {
-      bubbleVisible = true;
-      setVisible('bubble', true, FADE_IN_MS);
-    }
+    // An opening card stays transparent until the page reports this reveal
+    // painted (edgeDock:bubblePainted). Fading in on the size report would
+    // present the window's previous frame, then an empty card, before the reading.
   }
 
   function applyEffects(effects, options = {}) {
@@ -1604,6 +1687,9 @@ function createDisplayDock(deps, fixedDisplay) {
         };
         const enteredRail = input.inRail && !pointerOnRail;
         pointerOnRail = input.inRail;
+        // Use the existing hover delay to prepare the card. A direct click
+        // can also reach showBubble before the first poll.
+        if (enteredRail) loadSurfacePage('bubble');
         // The refresh action shares the readouts' enter-once hover feedback.
         const hoveredTarget = inRefresh
           ? (!peekPaintPending && settings().edgeDockRefreshEnabled === true && canRefreshLimits() === true
@@ -1722,7 +1808,7 @@ function createDisplayDock(deps, fixedDisplay) {
     ipc.on('edgeDock:ready', (event) => {
       const surface = surfaceFor(event.sender);
       if (!surface) return;
-      if (platform === 'darwin') windows[surface].setBackgroundColor('#00000000');
+      windows[surface].setBackgroundColor('#00000000');
       ready[surface] = true;
       // The page can report ready before did-finish-load; start a waiting unfurl
       // here so the paint it is about to report has an unfurl to start.
@@ -1759,7 +1845,14 @@ function createDisplayDock(deps, fixedDisplay) {
     });
     ipc.on('edgeDock:pointer', (event) => {
       const surface = surfaceFor(event.sender);
-      if (surface === 'rail') { syncRailPointer(); return; }
+      if (surface === 'rail') {
+        syncRailPointer();
+        // macOS forwards the move before the next poll. Warm the document
+        // without changing the hover decision or making the card visible.
+        if (railVisible && !drag && !requestedPages.has(windows.bubble)
+          && rectContains(layout()?.rail, screen.getCursorScreenPoint())) loadSurfacePage('bubble');
+        return;
+      }
       if (surface === 'bubble') { syncBubblePointer(); return; }
       if (surface !== 'peek' || peekMode !== 'handle' || drag) return;
       const current = layout();
@@ -1768,6 +1861,13 @@ function createDisplayDock(deps, fixedDisplay) {
     ipc.on('edgeDock:railPainted', (event, payload) => {
       if (surfaceFor(event.sender) !== 'rail' || railUnfurl?.startedAt !== null || payload?.reveal !== railUnfurl.reveal) return;
       railUnfurl.startedAt = Date.now();
+    });
+    ipc.on('edgeDock:bubblePainted', (event, payload) => {
+      if (surfaceFor(event.sender) !== 'bubble' || bubbleVisible || !railVisible || bubbleCell === null
+        || payload?.reveal !== bubbleReveal || payload.cellId !== cells[bubbleCell]?.id
+        || bubblePlaced?.cellId !== payload.cellId) return;
+      bubbleVisible = true;
+      setVisible('bubble', true, FADE_IN_MS);
     });
     ipc.on('edgeDock:peekPainted', (event, payload) => {
       if (surfaceFor(event.sender) !== 'peek' || !peekPaintPending
@@ -2119,6 +2219,8 @@ function createDisplayDock(deps, fixedDisplay) {
       }
     },
     limitsVisible: () => running && (alwaysVisible() || railVisible || bubbleVisible),
+    isInteracting: () => Boolean(drag || railMotion || railUnfurl || pointerOnRail || refreshHovered
+      || bubbleCell !== null || !surfaceHidden.bubble),
     webSurface: (host) => {
       const kind = ['rail', 'bubble'].find(key => windows[key]?.webContents === host);
       return kind ? { kind, visible: running && !drag && visibleTargets[kind] === true && (kind === 'rail' ? railVisible : bubbleVisible) } : null;

@@ -90,11 +90,13 @@ test('clientDataDirPresence detects Antigravity via the CLI conversations dir', 
     // Windows, outside the stubbed home, so point it into the fixture.
     process.env.TOKSCALE_CONFIG_DIR = path.join(base, '.config', 'tokscale');
     os.homedir = () => base;
-    assert.equal(clientDataDirPresence('antigravity').antigravity, false);
+    // Installed ACP profiles can live outside the stubbed home on Windows.
+    const options = { antigravityAcpPaths: [] };
+    assert.equal(clientDataDirPresence('antigravity', options).antigravity, false);
     fs.mkdirSync(cliDir, { recursive: true });
-    assert.equal(clientDataDirPresence('antigravity').antigravity, true);
+    assert.equal(clientDataDirPresence('antigravity', options).antigravity, true);
     // CLI-only home, no countable usage yet: must read waiting, not missing.
-    assert.deepEqual(deriveClientStatus('antigravity', { clients: {} }), { antigravity: 'waiting' });
+    assert.deepEqual(deriveClientStatus('antigravity', { clients: {} }, options), { antigravity: 'waiting' });
   } finally {
     os.homedir = originalHome;
     if (prevGeminiHome === undefined) delete process.env.GEMINI_CLI_HOME;

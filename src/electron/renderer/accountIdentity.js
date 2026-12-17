@@ -20,7 +20,7 @@
     return String(account?.email || account?.accountEmail || '').trim();
   }
 
-  function customSubscriptionAccountLabel(subscription, maskEmail) {
+  function manualSubscriptionAccountLabel(subscription, maskEmail) {
     const name = subscription.customAccountName || '';
     return maskEmail && /^[^\s@]+@[^\s@]+$/.test(name) ? maskEmailAddress(name) : name;
   }
@@ -261,6 +261,8 @@
         });
       }
     }
+    const remembered = settings?.antigravityLocalAccount;
+    if (remembered && !rows.some((row) => sameAccount(row, remembered))) rows.push(remembered);
     const configured = rows
       .filter((row) => row.accountKey || row.accountEmail)
       .map((row) => ({ ...row, status: 'notConfigured', windows: [] }));
@@ -736,7 +738,7 @@
     codexAccountMatchesProvider,
     codexManagedAccountPlanLabel,
     configuredAccounts,
-    customSubscriptionAccountLabel,
+    manualSubscriptionAccountLabel,
     dedupeAccounts,
     groupSubscriptionAccountPeers,
     isCodexLiveAccount,
