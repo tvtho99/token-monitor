@@ -140,37 +140,16 @@ test('footer disclosure stays open from utility actions to the update and releas
   assert.equal(anchorObserver.disconnected, true, 'release the observer with the renderer');
 });
 
-test('window-actions and tabs fade out after a short leave grace delay, in instantly', () => {
+test('window controls remain visible alongside period tabs without a hover target', () => {
+  const html = readRendererFile('index.html');
   const css = readRendererFile('styles.css');
-
   const actions = cssRule(css, '.window-actions');
-  assert.match(declaration(actions, 'transition'), /140ms/, 'window-actions resting state carries the 140ms leave delay');
-  assert.equal(declaration(actions, 'width'), '114px', 'window actions occupy only their three 34px buttons and two 6px gaps');
-
-  const reveal = cssRule(css, '.actions-hotspot:hover ~ .window-actions, .window-actions:hover, .window-actions:focus-within, .shell.settings-open .window-actions');
-  assert.equal(declaration(reveal, 'transition-delay'), '0ms', 'revealed state shows instantly');
-
-  const tabs = cssRule(css, '.title-controls .tabs');
-  assert.match(declaration(tabs, 'transition'), /140ms/, 'tabs restore after the same 140ms grace');
-});
-
-test('hover hotspot covers the rounded corner without intercepting the period tabs', () => {
-  const css = readRendererFile('styles.css');
-  const hotspot = cssRule(css, '.actions-hotspot');
-  assert.equal(declaration(hotspot, 'top'), '-12px', 'hotspot starts at the shell top padding');
-  assert.equal(declaration(hotspot, 'right'), '-14px', 'hotspot reaches through the shell right padding');
-  assert.equal(declaration(hotspot, 'width'), '28px', 'hotspot leaves a deliberate 14px corner span inside the content edge');
-  assert.equal(declaration(hotspot, 'height'), '28px', 'hotspot reaches down through the right shell padding');
-  assert.match(declaration(hotspot, 'clip-path'), /polygon/, 'hotspot removes the lower-left area that would cover TOTAL');
-  assert.equal(declaration(hotspot, 'left'), '', 'hotspot must not set left (would overlap DAY/MONTH/TOTAL)');
-});
-
-test('the reveal trigger is never fired by hovering the period tabs', () => {
-  const css = readRendererFile('styles.css');
-  // The selector list that reveals .window-actions must not include a .tab/.tabs hover trigger.
-  const revealSelector = css.match(/([^}]*?)\s*\{\s*opacity: 1;\s*pointer-events: auto;\s*transform: translateY\(0\);/);
-  assert.ok(revealSelector, 'reveal rule exists');
-  assert.doesNotMatch(revealSelector[1], /\.tabs?:hover/, 'tabs hover must not reveal the window actions');
+  assert.doesNotMatch(html + css, /actions-hotspot/);
+  assert.match(html, /<div class="window-actions">\s*<button id="pinButton"[^]*?id="minButton"[^]*?id="closeButton"/);
+  assert.equal(declaration(actions, 'display'), 'flex');
+  assert.equal(declaration(actions, '-webkit-app-region'), 'no-drag');
+  assert.doesNotMatch(actions, /opacity:\s*0|pointer-events:\s*none|position:\s*absolute/);
+  assert.equal(declaration(cssRule(css, '.shell.settings-open .title-controls'), 'display'), 'none');
 });
 
 test('the utility group is sized by its slot', () => {
@@ -245,16 +224,13 @@ test('Refresh discloses to the left of Settings on hover and keyboard focus', ()
   assert.doesNotMatch(css, /\.utility-actions:focus-within \.refresh-button/, 'pointer focus must not pin refresh open after Settings closes');
 });
 
-test('tray mode removes title-bar hover controls only while Settings is closed', () => {
+test('tray mode preserves window controls', () => {
   const app = readRendererFile('app.js');
   const css = readRendererFile('styles.css');
 
   assert.match(app, /'trayMode' in settings[\s\S]*state\.settings\?\.trayMode === true/, 'partial appearance previews preserve the full tray-mode state');
   assert.match(app, /els\.shell\.classList\.toggle\('tray-mode', trayMode\)/);
-  const hiddenHotspot = cssRule(css, '.shell.tray-mode:not(.settings-open) .actions-hotspot');
-  assert.equal(declaration(hiddenHotspot, 'display'), 'none');
-  assert.doesNotMatch(css, /\.shell\.tray-mode[^}]*\.window-actions[^}]*display:\s*none/, 'tray mode keeps window actions transitionable');
-  assert.match(css, /\.shell\.settings-open \.window-actions[\s\S]*transition-delay:\s*0ms/, 'Settings-open tray mode reuses the original title transition');
+  assert.doesNotMatch(css, /\.shell\.tray-mode[^}]*\.window-actions[^}]*display:\s*none/);
 });
 
 test('appearance settings expose a Settings/Refresh swap wired to the legacy preference', () => {

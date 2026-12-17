@@ -16069,9 +16069,7 @@ els.breakdown.addEventListener('keydown', (event) => {
 });
 
 els.pinButton.addEventListener('click', (event) => {
-  // Pointer focus would keep .window-actions:focus-within true after the cursor
-  // leaves, pinning the hover-only controls open. Keyboard activation keeps
-  // focus so the controls remain reachable without a pointer.
+  // Keep keyboard focus when cycling the window behavior.
   if (event.detail > 0) els.pinButton.blur();
   saveSettings({ windowBehavior: nextWindowBehavior(currentWindowBehavior()) });
 });

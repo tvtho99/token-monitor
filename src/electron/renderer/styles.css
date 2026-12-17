@@ -568,32 +568,25 @@ body.is-windows.floating-bubble-collapsed-right .floating-bubble-tab {
   flex-basis: var(--period-width, 148px);
   max-width: calc(100% - 44px);
 }
-/* Cover the whole top-right rounded corner without covering the period tabs:
-   the top arm occupies the 12px shell padding and the right arm continues down
-   through the 14px side padding. The parent's rounded clip supplies the arc. */
-.actions-hotspot {
-  position: absolute;
-  top: -12px;
-  right: -14px;
-  width: 28px;
-  height: 28px;
-  clip-path: polygon(0 0, 100% 0, 100% 100%, 50% 100%, 50% 42.857%, 0 42.857%);
-  z-index: 5;
-}
+.shell.settings-open .title-controls { display: none; }
 .window-actions {
-  position: absolute;
-  top: 0;
-  right: 0;
-  width: 114px;
-  height: 30px;
+  -webkit-app-region: no-drag;
   display: flex;
-  justify-content: flex-end;
+  flex: 0 0 auto;
+  height: 30px;
   gap: 6px;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(-2px);
-  transition: opacity 160ms ease 140ms, transform 160ms ease 140ms;
-  z-index: 4;
+}
+@media (max-width: 359px) {
+  .shell:not(.settings-open) .titlebar {
+    flex-wrap: wrap;
+    flex-shrink: 0;
+    row-gap: 4px;
+  }
+  .shell:not(.settings-open) .titlebar > .title-controls {
+    order: 1;
+    flex-basis: 100%;
+    max-width: 100%;
+  }
 }
 #footerActionSlot { display: contents; }
 /* Settings and Refresh move as one utility group. The selected primary action
@@ -661,24 +654,10 @@ body.is-windows.floating-bubble-collapsed-right .floating-bubble-tab {
 #footerActionSlot .utility-actions,
 #footerActionSlot .utility-actions .icon-button,
 #footerActionSlot .utility-actions .refresh-button { height: 30px; font-size: 16px; }
-.shell.tray-mode:not(.settings-open) .actions-hotspot { display: none; }
-.actions-hotspot:hover ~ .window-actions, .window-actions:hover, .window-actions:focus-within, .shell.settings-open .window-actions {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-  transition-delay: 0ms;
-}
 .title-controls .tabs {
   position: absolute;
   inset: 0;
   width: 100%;
-  transition: opacity 160ms ease 140ms, transform 160ms ease 140ms;
-}
-.title-controls:has(.actions-hotspot:hover) .tabs, .title-controls:has(.window-actions:hover) .tabs, .title-controls:has(.window-actions:focus-within) .tabs, .shell.settings-open .title-controls .tabs {
-  opacity: 0;
-  transform: translateY(2px);
-  pointer-events: none;
-  transition-delay: 0ms;
 }
 .icon-button, .refresh-button, .tm-ui-button, .settings-actions button, .shortcut-recorder button, .tab, .mode-button, .home-empty-action, .home-module-empty-action {
   border: 1px solid var(--line);
@@ -4535,9 +4514,10 @@ input.tm-ui-input:focus,
     padding-bottom: 60px;
   }
   .shell:not(.settings-open, .plugin-page-mode) .title-controls:has(.custom-period-tabs) {
-    position: static;
-    flex-basis: 34px;
-    min-width: 34px;
+    position: absolute;
+    inset: auto 0 0;
+    width: 100%;
+    height: auto;
   }
   .shell:not(.settings-open, .plugin-page-mode) .title-controls > .custom-period-tabs {
     inset: auto 0 0;
@@ -4558,10 +4538,7 @@ input.tm-ui-input:focus,
   .shell:not(.settings-open, .plugin-page-mode) .titlebar:has(.custom-period-tabs) > div:first-child {
     display: none;
   }
-  .shell:not(.settings-open, .plugin-page-mode) .title-controls:has(.custom-period-tabs) {
-    /* Leave the leading edge of the frameless titlebar available for window dragging. */
-    flex-basis: calc(100% - 12px);
-    max-width: calc(100% - 12px);
+  .shell:not(.settings-open, .plugin-page-mode) .window-actions {
     margin-inline-start: auto;
   }
 }
@@ -11185,15 +11162,11 @@ html.native-liquid-glass .view-switcher-menu-item { border-radius: 9px; }
 .plugin-main-heading h2 { margin: 0; font-size: 13px; font-weight: 600; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .shell.plugin-page-mode .title-controls { flex: 0 1 auto; width: auto; min-width: 114px; max-width: calc(100% - 64px); }
 .plugin-page-actions, .plugin-main-actions, .plugin-header-actions, .plugin-header-actions-mount { display: flex; align-items: center; justify-content: flex-end; min-width: 0; gap: 6px; }
-.plugin-page-actions { height: 30px; transition: opacity 160ms ease 140ms; }
+.plugin-page-actions { height: 30px; }
 .plugin-page-actions .plugin-header-actions { flex: 1 1 auto; overflow: auto; max-height: 30px; justify-content: flex-start; }
 .plugin-page-actions .plugin-header-actions-mount { flex: 0 0 auto; }
 .plugin-header-actions:empty { display: none; }
 .shell.plugin-page-mode .plugin-page-actions button:focus-visible { outline-offset: -2px; }
-.title-controls:has(.actions-hotspot:hover) .plugin-page-actions,
-.title-controls:has(.window-actions:hover) .plugin-page-actions,
-.title-controls:has(.window-actions:focus-within) .plugin-page-actions,
-.shell.settings-open .plugin-page-actions { visibility: hidden; pointer-events: none; transition-delay: 0ms; }
 .plugin-main-detach { flex-shrink: 0; color: var(--muted); font: inherit; border: 0; background: transparent; padding: 4px; cursor: pointer; -webkit-app-region: no-drag; display: grid; place-items: center; }
 .plugin-main-detach svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
 .plugin-main-page > .plugin-action-error { order: -1; margin: 0; }

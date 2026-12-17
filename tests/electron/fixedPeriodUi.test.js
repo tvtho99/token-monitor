@@ -50,7 +50,7 @@ test('fixed periods reuse the existing three-slot control', () => {
 
 test('the middle-slot menu and Settings expose the same fixed choices', () => {
   const html = read('index.html');
-  const menu = html.slice(html.indexOf('id="monthPeriodMenu"'), html.indexOf('class="actions-hotspot"'));
+  const menu = html.slice(html.indexOf('id="monthPeriodMenu"'), html.indexOf('class="window-actions"'));
   const setting = html.slice(html.indexOf('id="periodMonthModeInput"'), html.indexOf('</select>', html.indexOf('id="periodMonthModeInput"')));
   const expected = ['month', 'yesterday', 'week', 'last7', 'last30'];
   assert.deepEqual([...menu.matchAll(/data-fixed-period="([^"]+)"/g)].map((match) => match[1]), expected);
