@@ -91,7 +91,7 @@ test('clientDataDirPresence detects Antigravity via the CLI conversations dir', 
     process.env.TOKSCALE_CONFIG_DIR = path.join(base, '.config', 'tokscale');
     os.homedir = () => base;
     // Installed ACP profiles can live outside the stubbed home on Windows.
-    const options = { antigravityAcpPaths: [] };
+    const options = { homeDir: base, useEnvRoot: false, antigravityAcpPaths: [] };
     assert.equal(clientDataDirPresence('antigravity', options).antigravity, false);
     fs.mkdirSync(cliDir, { recursive: true });
     assert.equal(clientDataDirPresence('antigravity', options).antigravity, true);

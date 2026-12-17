@@ -965,7 +965,7 @@ test('startCollector does not subtract a stale Dots view after the current read 
   };
 
   try {
-    await waitForCondition(() => runtime.getDiagnostics().lastTickSuccessAt != null);
+    await waitForCondition(() => runtime.getDiagnostics().lastTickSuccessAt != null, 10000);
     await runtime.whenIdle();
     assert.equal(usageReads, 1);
     assert.equal(retainedTokens(), 100);

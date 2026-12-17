@@ -128,6 +128,7 @@ test('settings seed both surfaces before scheduling, then disabling both cancels
   };
   const context = {
     Date, settings: {}, screenUiSuspended: false, dockSessionExpiry,
+    /** @param {typeof cells | null} value */
     syncAgyDockPolling(value) { assert.equal(value, enabled ? cells : null); },
     edgeDockController: controller, ensureEdgeDockController: () => controller,
     edgeDockStats: () => ({}), electronPresentationStats: () => ({}),
