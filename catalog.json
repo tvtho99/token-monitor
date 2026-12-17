@@ -1,0 +1,170 @@
+{
+  "format": 1,
+  "title": "Token Monitor",
+  "plugins": [
+    {
+      "id": "quota-alerts",
+      "name": {
+        "en": "Quota alerts",
+        "zh-TW": "配額提醒",
+        "zh-CN": "配额提醒",
+        "ja": "クォータ通知",
+        "ko": "할당량 알림",
+        "pt-BR": "Alertas de cota"
+      },
+      "description": {
+        "en": "Desktop alerts when session quota runs low, recovers or becomes full.",
+        "zh-TW": "工作階段配額不足、恢復或回滿時發送桌面通知。",
+        "zh-CN": "会话配额不足、恢复或回满时发送桌面通知。",
+        "ja": "セッションクォータの不足・回復・全回復をデスクトップ通知でお知らせします。",
+        "ko": "세션 할당량 부족, 회복 또는 100% 복구 시 데스크톱 알림을 보냅니다.",
+        "pt-BR": "Alertas no computador quando a cota da sessão está baixa, se recupera ou fica completa."
+      },
+      "author": "Javis603",
+      "identityIcon": "data:image/png;base64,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",
+      "repository": "https://github.com/tvtho99/token-monitor",
+      "readmePaths": {
+        "en": "plugins/quota-alerts/README.md",
+        "zh-CN": "plugins/quota-alerts/README.zh-CN.md",
+        "zh-TW": "plugins/quota-alerts/README.zh-TW.md",
+        "ko": "plugins/quota-alerts/README.ko.md",
+        "ja": "plugins/quota-alerts/README.ja.md",
+        "pt-BR": "plugins/quota-alerts/README.pt-BR.md"
+      },
+      "versions": [
+        {
+          "version": "0.1.1",
+          "url": "https://raw.githubusercontent.com/tvtho99/token-monitor/dist/quota-alerts-0.1.1.tmplugin",
+          "sha256": "e5c665760b5f5223a25422a8f7ed34d87ecb368fbebc91fce95018c926303002",
+          "engines": {
+            "tokenMonitor": ">=0.82.0"
+          },
+          "types": [
+            "automation"
+          ],
+          "changelog": {
+            "en": "Quota settings now use the App’s switches, threshold field and status messages on supported versions.",
+            "zh-CN": "在支持新版界面的应用中，配额设置使用内置开关、阈值输入框和状态提示。",
+            "zh-TW": "支援新版介面的應用程式會使用內建開關、門檻輸入欄及狀態提示。",
+            "ko": "지원 버전에서는 할당량 설정에 앱 공통 스위치, 임곗값 입력란과 상태 메시지를 사용합니다.",
+            "ja": "対応バージョンでは、クォータ設定にアプリ共通のスイッチ、しきい値入力欄、ステータス表示を使用します。",
+            "pt-BR": "Em versões compatíveis, as configurações de cota usam os controles, o campo de limite e as mensagens de status do aplicativo."
+          }
+        }
+      ]
+    },
+    {
+      "id": "openai-api-credit",
+      "name": {
+        "en": "OpenAI API Credits",
+        "zh-TW": "OpenAI API Credits",
+        "zh-CN": "OpenAI API Credits",
+        "ja": "OpenAI API Credits",
+        "ko": "OpenAI API Credits",
+        "pt-BR": "OpenAI API Credits"
+      },
+      "description": {
+        "en": "Read actual Platform API credit using manually supplied session credentials.",
+        "zh-TW": "使用手動提供的 Platform 登入憑證讀取實際 API 點數餘額。",
+        "zh-CN": "使用手动提供的 Platform 登录凭证读取实际 API 点数余额。",
+        "ja": "手動で入力した Platform のログイン認証情報で、実際の API クレジット残高を取得します。",
+        "ko": "직접 입력한 Platform 로그인 자격 증명으로 실제 API 크레딧 잔액을 조회합니다.",
+        "pt-BR": "Consulte o saldo real de créditos da API com credenciais de sessão do Platform inseridas manualmente."
+      },
+      "author": "Javis603",
+      "presentation": {
+        "icon": {
+          "native": "codex"
+        },
+        "color": {
+          "palette": "codex"
+        }
+      },
+      "repository": "https://github.com/tvtho99/token-monitor",
+      "readmePaths": {
+        "en": "plugins/openai-api-credit/README.md",
+        "zh-CN": "plugins/openai-api-credit/README.zh-CN.md",
+        "zh-TW": "plugins/openai-api-credit/README.zh-TW.md",
+        "ko": "plugins/openai-api-credit/README.ko.md",
+        "ja": "plugins/openai-api-credit/README.ja.md",
+        "pt-BR": "plugins/openai-api-credit/README.pt-BR.md"
+      },
+      "versions": [
+        {
+          "version": "0.1.1",
+          "url": "https://raw.githubusercontent.com/tvtho99/token-monitor/dist/openai-api-credit-0.1.1.tmplugin",
+          "sha256": "4d8e56f170e232f0006d735d0f549e02946089ce99ef88d6792145e3e6e589f8",
+          "engines": {
+            "tokenMonitor": ">=0.88.0"
+          },
+          "types": [
+            "limits"
+          ],
+          "changelog": {
+            "en": "On supported versions, the balance picker, billing URL and save messages now use the App’s settings controls.",
+            "zh-CN": "在支持的版本中，余额显示菜单、账单网址输入框和保存提示使用应用内置的设置样式。",
+            "zh-TW": "在支援的版本中，餘額顯示選單、帳單網址欄位及儲存提示會沿用應用程式的設定樣式。",
+            "ko": "지원 버전에서는 잔액 표시 메뉴, 결제 URL 입력란과 저장 메시지에 앱 공통 설정 UI를 사용합니다.",
+            "ja": "対応バージョンでは、残高表示の選択、請求先 URL 欄、保存メッセージにアプリ共通の設定 UI を使用します。",
+            "pt-BR": "Em versões compatíveis, o seletor de saldo, o endereço de cobrança e as mensagens de salvamento usam os controles do aplicativo."
+          }
+        }
+      ]
+    },
+    {
+      "id": "model-intelligence",
+      "name": {
+        "en": "Model Intelligence",
+        "zh-TW": "模型評測",
+        "zh-CN": "模型评测",
+        "ja": "モデル評価",
+        "ko": "모델 평가",
+        "es": "Evaluación de modelos",
+        "pt-BR": "Avaliação de modelos"
+      },
+      "description": {
+        "en": "Explore model scores, compare API rates and find the best results within a budget.",
+        "zh-TW": "比較模型評分與 API 定價，找出預算內表現最佳的模型。",
+        "zh-CN": "比较模型评分与 API 定价，找出预算内表现最佳的模型。",
+        "es": "Compara puntuaciones y tarifas de API para encontrar los mejores modelos dentro de tu presupuesto.",
+        "ja": "モデルの評価と API 料金を比較し、予算内で最適なモデルを探します。",
+        "ko": "모델 점수와 API 가격을 비교하고 예산에 맞는 모델을 찾습니다.",
+        "pt-BR": "Compare notas e preços de API para encontrar modelos dentro do orçamento."
+      },
+      "author": "Javis603",
+      "identityIcon": "data:image/png;base64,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",
+      "repository": "https://github.com/tvtho99/token-monitor",
+      "readmePaths": {
+        "en": "plugins/model-intelligence/README.md",
+        "zh-CN": "plugins/model-intelligence/README.zh-CN.md",
+        "zh-TW": "plugins/model-intelligence/README.zh-TW.md",
+        "ko": "plugins/model-intelligence/README.ko.md",
+        "ja": "plugins/model-intelligence/README.ja.md",
+        "pt-BR": "plugins/model-intelligence/README.pt-BR.md",
+        "es": "plugins/model-intelligence/README.es.md"
+      },
+      "versions": [
+        {
+          "version": "0.1.0",
+          "url": "https://raw.githubusercontent.com/tvtho99/token-monitor/dist/model-intelligence-0.1.0.tmplugin",
+          "sha256": "6b704e36db73ebebbfa2756f4a8a98557bb2c6f08b22e716531339b53ec8b676",
+          "engines": {
+            "tokenMonitor": ">0.109.0"
+          },
+          "types": [
+            "page"
+          ],
+          "changelog": {
+            "en": "Compare up to five models, find cheaper alternatives and explore score and price history on this device. My models estimates API costs from recorded output and cache usage. Missing cache rates use input pricing.",
+            "zh-CN": "并排比较最多五个模型、查找更便宜的替代方案，查看本机记录的评分和价格走势。「我的模型」按已记录的输出和缓存用量估算 API 费用，缺少缓存价格时按输入价计算。",
+            "zh-TW": "並排比較最多五個模型、尋找較便宜的替代方案，並查看本機累積的評分及價格走勢。「我的模型」按已記錄的輸出及快取用量試算 API 費用，缺少快取價格時按輸入價計算。",
+            "ko": "최대 5개 모델을 비교하고 더 저렴한 대안과 기기에 저장된 점수 및 가격 추이를 확인하세요. 출력과 캐시 사용 기록으로 API 요금을 추정하며 캐시 요금이 없으면 입력 요금을 적용합니다.",
+            "ja": "最大5モデルを比較し、安価な候補や端末に保存された評価と料金の推移を確認できます。出力とキャッシュの利用記録から API 料金を試算し、キャッシュ単価がない場合は入力単価を使います。",
+            "pt-BR": "Compare até cinco modelos, encontre alternativas mais baratas e consulte o histórico local de preços e pontuações. A estimativa usa os tokens de saída e cache registrados. Sem tarifa de cache, usa-se a de entrada.",
+            "es": "Compara hasta cinco modelos, busca alternativas más baratas y consulta el historial local de precios y puntuaciones. La estimación usa los tokens de salida y caché registrados. Sin tarifa de caché se usa la de entrada."
+          }
+        }
+      ]
+    }
+  ]
+}
