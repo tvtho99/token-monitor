@@ -7,7 +7,7 @@ const { spawnSync } = require('node:child_process');
 const LEGS = Object.freeze([
   { os: 'ubuntu-latest', 'node-version': '22.22.0' },
   { os: 'ubuntu-latest', 'node-version': '24', coverage: true, static: true },
-  { os: 'macos-latest', 'node-version': '24' },
+  { os: 'macos-15', 'node-version': '24' },
   { os: 'windows-latest', 'node-version': '22.22.0' },
   { os: 'windows-latest', 'node-version': '24' }
 ]);
