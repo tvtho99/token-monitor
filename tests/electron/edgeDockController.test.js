@@ -4152,6 +4152,104 @@ test('AGY switch authorization delegates across all-displays docks', (t) => {
   assert.equal(fixture.controller.allowsAgySwitcher({ sender: sideBubble.webContents, senderFrame: sideFrame }), true);
 });
 
+test('AGY dock status waits until async bubblePainted makes the card visible, including reopen', async (t) => {
+  const { createAgySwitcher } = require('../../src/electron/providers/antigravity/agySwitcher');
+  const { create: createDockAgy } = require('../../src/electron/renderer/edgeDock/agySwitcher');
+  const { sameAccount } = require('../../src/electron/renderer/accountIdentity');
+  const { translate } = require('../../src/electron/renderer/i18n');
+
+  const fixture = createFixture({ paintBubble: false });
+  t.after(() => fixture.controller.stop());
+  fixture.controller.setCells([
+    { id: 'antigravity', kind: 'provider', provider: 'antigravity', label: 'Antigravity' }
+  ]);
+  const rail = fixture.windowFor('rail');
+  const bubble = fixture.windowFor('bubble');
+  const frame = { url: pathToFileURL(path.resolve('/renderer', 'edgeDock', 'index.html')).href + '?surface=bubble&platform=win32' };
+  bubble.webContents.mainFrame = frame;
+
+  const runAgy = createAgySwitcher({
+    platform: 'win32',
+    allowSender: (event, surface, visibleOnly) => surface === 'dock' && fixture.controller.allowsAgySwitcher(event, visibleOnly),
+    storePath: () => 'store/agy.json',
+    oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'alpha@example.test' }],
+    runHelper: async () => ({
+      ok: true,
+      liveEmail: 'alpha@example.test',
+      accounts: [{ id: 'save-a', email: 'alpha@example.test', label: 'Alpha' }]
+    })
+  });
+  const replies = [];
+  const dockAgy = createDockAgy({
+    document: {
+      createElement: () => ({ dataset: {}, attributes: {}, children: [], append() {}, setAttribute() {}, addEventListener() {} }),
+      getElementById: () => null
+    },
+    t: (key, values) => translate('en', key, values),
+    sameAccount,
+    readStatus: async () => {
+      const reply = await runAgy({ sender: bubble.webContents, senderFrame: frame }, 'status', {}, 'dock');
+      replies.push(reply);
+      return reply;
+    },
+    switchAccount: async () => ({ ok: false, code: 'cancelled' }),
+    requestRender: () => {}
+  });
+  let seenRenders = 0;
+  const syncRenderer = () => {
+    const renders = bubble.webContents.messages.filter(message => (
+      message.channel === 'edgeDock:render' && message.payload.surface === 'bubble'
+    ));
+    for (; seenRenders < renders.length; seenRenders += 1) {
+      const payload = renders[seenRenders].payload;
+      const cell = payload.cell;
+      const agyDetail = cell?.kind === 'provider' && cell.provider === 'antigravity';
+      dockAgy.setVisit(agyDetail ? JSON.stringify([cell.id, payload.reveal, false]) : null,
+        payload.placed?.cellId === cell?.id && payload.visible === true);
+    }
+  };
+  const waitTurn = () => new Promise(resolve => setImmediate(resolve));
+
+  // Initial open: placement render arrives before bubblePainted flips visibility.
+  fixture.ipcMain.emit('edgeDock:click', { sender: rail.webContents }, { cellIndex: 0 });
+  fixture.ipcMain.emit('edgeDock:bubbleSize', { sender: bubble.webContents }, { cellId: 'antigravity', height: 180 });
+  syncRenderer();
+  assert.equal(sentPayload(bubble, 'bubble').placed.cellId, 'antigravity');
+  assert.equal(sentPayload(bubble, 'bubble').visible, false);
+  assert.equal(fixture.controller.allowsAgySwitcher({ sender: bubble.webContents, senderFrame: frame }), false);
+  assert.equal(replies.length, 0);
+
+  fixture.ipcMain.emit('edgeDock:bubblePainted', { sender: bubble.webContents }, {
+    reveal: sentPayload(bubble, 'bubble').reveal,
+    cellId: 'antigravity'
+  });
+  syncRenderer();
+  await waitTurn();
+  assert.equal(sentPayload(bubble, 'bubble').visible, true);
+  assert.equal(replies.length, 1);
+  assert.equal(replies[0].ok, true);
+  assert.equal(dockAgy.matchAccount({ provider: 'antigravity', accountKey: 'key-a', accountEmail: 'alpha@example.test' })?.id, 'save-a');
+
+  // Reopen the same placed card: status waits for the new reveal's paint ACK too.
+  fixture.ipcMain.emit('edgeDock:dismiss', { sender: bubble.webContents });
+  dockAgy.setVisit(null);
+  fixture.ipcMain.emit('edgeDock:click', { sender: rail.webContents }, { cellIndex: 0 });
+  syncRenderer();
+  assert.equal(sentPayload(bubble, 'bubble').placed.cellId, 'antigravity');
+  assert.equal(sentPayload(bubble, 'bubble').visible, false);
+  assert.equal(replies.length, 1);
+
+  fixture.ipcMain.emit('edgeDock:bubblePainted', { sender: bubble.webContents }, {
+    reveal: sentPayload(bubble, 'bubble').reveal,
+    cellId: 'antigravity'
+  });
+  syncRenderer();
+  await waitTurn();
+  assert.equal(sentPayload(bubble, 'bubble').visible, true);
+  assert.equal(replies.length, 2);
+  assert.equal(replies[1].ok, true);
+});
+
 test('hidden macOS rail and bubble pause renderer animations and hide Liquid Glass until reveal', (t) => {
   t.mock.timers.enable({ apis: ['setTimeout', 'setInterval', 'Date'] });
   const factory = fakeGlassFactory();

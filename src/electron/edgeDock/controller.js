@@ -839,6 +839,7 @@ function createDisplayDock(deps, fixedDisplay) {
         ...base,
         cell: bubbleCell !== null ? cells[bubbleCell] || null : null,
         placed: bubblePlaced,
+        visible: bubbleVisible,
         reveal: bubbleReveal,
         cardWidth: layout()?.bubbleWidth / bubbleScale(),
         maxCardHeight: maxCardHeight()
@@ -1868,6 +1869,7 @@ function createDisplayDock(deps, fixedDisplay) {
         || bubblePlaced?.cellId !== payload.cellId) return;
       bubbleVisible = true;
       setVisible('bubble', true, FADE_IN_MS);
+      if (platform === 'win32' && cells[bubbleCell]?.provider === 'antigravity') render('bubble');
     });
     ipc.on('edgeDock:peekPainted', (event, payload) => {
       if (surfaceFor(event.sender) !== 'peek' || !peekPaintPending
