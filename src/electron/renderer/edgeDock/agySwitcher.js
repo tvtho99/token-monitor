@@ -4,13 +4,24 @@
   const api = { create: factory };
   if (typeof module === 'object' && module.exports) module.exports = api;
   if (root) root.TokenMonitorEdgeDockAgySwitcher = api;
-})(typeof window !== 'undefined' ? window : null, function create({ document, t, sameAccount, readStatus, switchAccount, requestRender }) {
+})(typeof window !== 'undefined' ? window : null, function create({ document, t, sameAccount, readStatus, switchAccount, requestRender, requestAnimationFrame = callback => callback() }) {
   let visit = null;
   let revision = 0;
   let statusRequested = false;
   let pending = '';
+  let pendingAccountId = '';
+  let errorAccountId = '';
+  let popoverActive = false;
+  let renderPending = false;
   let accounts = [];
   let notice = '';
+
+  const hoverSelector = [
+    '.edge-dock-agy-control.limit-account-switch-zone:hover',
+    '.edge-dock-agy-control.limit-account-switch-zone:focus-within',
+    '.edge-dock-agy-control.limit-account-active-zone:hover',
+    '.edge-dock-agy-control.limit-account-active-zone:focus-within'
+  ].join(', ');
 
   const tr = (key, values) => t('settings.agy.' + key, values);
   function setVisit(key, placed) {
@@ -19,6 +30,10 @@
       revision++;
       statusRequested = false;
       pending = '';
+      pendingAccountId = '';
+      errorAccountId = '';
+      popoverActive = false;
+      renderPending = false;
       accounts = [];
       notice = '';
     }
@@ -27,6 +42,33 @@
       statusRequested = true;
       void operate('status', readStatus);
     }
+  }
+
+  function wirePopoverLifetime(zone) {
+    const markOpened = () => { popoverActive = true; };
+    const release = () => {
+      requestAnimationFrame(() => {
+        if (zone.matches?.(':hover, :focus-within')) return;
+        popoverActive = false;
+        if (!renderPending) return;
+        renderPending = false;
+        requestRender();
+      });
+    };
+    zone.addEventListener('pointerenter', markOpened);
+    zone.addEventListener('focusin', markOpened);
+    zone.addEventListener('pointerleave', release);
+    zone.addEventListener('focusout', release);
+  }
+
+  function deferRender(container) {
+    if (!popoverActive || !container?.querySelector) return false;
+    if (!container.querySelector(hoverSelector)) {
+      popoverActive = false;
+      return false;
+    }
+    renderPending = true;
+    return true;
   }
 
   function el(tag, className, text) {
@@ -50,7 +92,13 @@
     const operation = revision;
     notice = '';
     pending = kind;
-    if (kind === 'switch') requestRender();
+    pendingAccountId = kind === 'switch' ? accountId : '';
+    if (kind === 'switch') {
+      errorAccountId = '';
+      popoverActive = false;
+      renderPending = false;
+      requestRender();
+    }
     let result;
     try { result = await run(); } catch { /* Render the standard error without exposing IPC details. */ }
     if (operation !== revision) return;
@@ -61,11 +109,13 @@
       accounts = live?.ok === true ? dockRecords(live.accounts) : [];
     }
     pending = '';
+    pendingAccountId = '';
     if (result?.ok === true) {
       accounts = dockRecords(result.accounts);
       notice = kind === 'switch' ? tr('switched') : '';
     } else if (result?.code !== 'cancelled') {
       notice = errorMessage(result);
+      if (kind === 'switch') errorAccountId = accountId;
     }
     requestRender();
     if (kind === 'switch') focus('edgeDockAgyAccount-' + accountId);
@@ -109,9 +159,13 @@
       badge.setAttribute('aria-hidden', 'true');
       popover.setAttribute('aria-hidden', 'true');
       active.append(title, badge, popover);
+      wirePopoverLifetime(active);
       return [active];
     }
-    const zone = el('span', 'edge-dock-agy-control limit-account-switch-zone');
+    const zoneClasses = ['edge-dock-agy-control', 'limit-account-switch-zone'];
+    if (pending === 'switch' && pendingAccountId === account.id) zoneClasses.push('is-switching');
+    if (errorAccountId === account.id && notice) zoneClasses.push('is-error');
+    const zone = el('span', zoneClasses.join(' '));
     const popover = el('span', 'limit-account-switch-popover');
     const action = el('button', 'limit-account-switch-button', tr('switchShort'));
     action.type = 'button';
@@ -120,9 +174,13 @@
     action.dataset.agyId = account.id;
     action.setAttribute('aria-label', tr('rowAction', { action: tr('switch'), name: label || account.accountDisplayName }));
     action.setAttribute('aria-disabled', String(Boolean(pending)));
-    action.addEventListener('click', () => switchTo(account.id));
+    action.addEventListener('click', (event) => {
+      event?.stopPropagation?.();
+      return switchTo(account.id);
+    });
     popover.append(action);
     zone.append(title, popover);
+    wirePopoverLifetime(zone);
     return [zone];
   }
 
@@ -133,5 +191,5 @@
     return status;
   }
 
-  return { setVisit, matchAccount, addMissingAccounts, renderAccountTitle, renderFeedback };
+  return { setVisit, matchAccount, addMissingAccounts, renderAccountTitle, renderFeedback, deferRender };
 });

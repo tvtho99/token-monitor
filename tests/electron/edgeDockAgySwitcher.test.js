@@ -138,3 +138,82 @@ test('refreshes the active marker after a switch may have changed the live sessi
     assert.equal(view.text().includes('Beta ✓ ' + t('settings.agy.active')), refreshed.ok);
   }
 });
+
+test('marks switching/error row zones, stops click propagation, and defers renders while hovered', async () => {
+  let finish;
+  let tree;
+  let renders = 0;
+  let hovered = false;
+  let deferredFrame = null;
+  let stopped = false;
+  const localDoc = {
+    createElement(tag) {
+      return {
+        tag, dataset: {}, attributes: {}, children: [],
+        append(...children) { this.children.push(...children); },
+        setAttribute(name, value) { this.attributes[name] = value; },
+        addEventListener(name, callback) { this[name] = callback; },
+        matches() { return hovered; },
+        focus() { localDoc.activeElement = this; }
+      };
+    },
+    getElementById(id) { return flatten(tree).find(node => node.id === id); }
+  };
+  const flatten = node => node ? [node, ...node.children.flatMap(flatten)] : [];
+  const controller = create({
+    document: localDoc,
+    t,
+    sameAccount,
+    readStatus: () => status,
+    switchAccount: () => new Promise(resolve => { finish = resolve; }),
+    requestRender: () => { renders += 1; render(); },
+    requestAnimationFrame: callback => { deferredFrame = callback; }
+  });
+  const render = () => {
+    const records = [];
+    controller.addMissingAccounts(records);
+    tree = localDoc.createElement('div');
+    tree.append(controller.renderFeedback(), ...records.map(record => {
+      const title = localDoc.createElement('span');
+      title.className = 'limit-name-title';
+      title.textContent = record.accountDisplayName;
+      const section = localDoc.createElement('section');
+      section.append(...(controller.renderAccountTitle(record, title, record.accountDisplayName) || [title]));
+      return section;
+    }));
+  };
+  const betaZone = () => flatten(tree).find(node => node.className?.includes('limit-account-switch-zone'));
+  const betaButton = () => flatten(tree).find(node => node.dataset.agyId === beta.id);
+
+  controller.setVisit('antigravity:1', true);
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(betaZone().className, 'edge-dock-agy-control limit-account-switch-zone');
+
+  // Hover defers background renders until pointer leaves.
+  const container = { querySelector: () => (hovered ? betaZone() : null) };
+  hovered = true;
+  betaZone().pointerenter();
+  assert.equal(controller.deferRender(container), true);
+  const rendersBeforeLeave = renders;
+  hovered = false;
+  betaZone().pointerleave();
+  assert.equal(renders, rendersBeforeLeave);
+  deferredFrame();
+  assert.equal(renders, rendersBeforeLeave + 1);
+  assert.equal(controller.deferRender(container), false);
+
+  // Clicking Switch stops propagation and marks the zone is-switching, then is-error on failure.
+  const pending = betaButton().click({ stopPropagation() { stopped = true; } });
+  assert.equal(stopped, true);
+  assert.match(betaZone().className, /\bis-switching\b/);
+  finish({ ok: false, code: 'credential' });
+  await pending;
+  assert.doesNotMatch(betaZone().className, /\bis-switching\b/);
+  assert.match(betaZone().className, /\bis-error\b/);
+
+  // Changing visit clears popover deferral and error state.
+  hovered = true;
+  betaZone().pointerenter();
+  controller.setVisit(null, false);
+  assert.equal(controller.deferRender(container), false);
+});

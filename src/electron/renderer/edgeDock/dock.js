@@ -79,7 +79,8 @@ const maskSupport = new Map();
 
 const agySwitcher = surface === 'bubble' && bridge.agySwitchStatus && bridge.switchAgyAccount
   ? window.TokenMonitorEdgeDockAgySwitcher.create({
-    document, t, sameAccount: accountIdentityApi.sameAccount, readStatus: () => bridge.agySwitchStatus(),
+    document, requestAnimationFrame, t, sameAccount: accountIdentityApi.sameAccount,
+    readStatus: () => bridge.agySwitchStatus(),
     switchAccount: id => bridge.switchAgyAccount(id),
     requestRender: () => renderBubble(state.payload)
   })
@@ -2627,7 +2628,7 @@ function render(payload) {
     root.toggleAttribute('data-agy-detail', agyDetail);
     agySwitcher.setVisit(agyDetail
       ? JSON.stringify([cell.id, payload.reveal, payload.appearance?.maskLimitAccountEmails === true])
-      : null, payload.placed?.cellId === cell?.id);
+      : null, payload.placed?.cellId === cell?.id && payload.visible === true);
   }
   applyAppearance(payload);
   notchRenderer?.applyAppearance(payload);
@@ -2644,7 +2645,8 @@ function render(payload) {
 
 // Account switching still owns its asynchronous native-control gesture.
 function deferBubbleRender() {
-  return codexAccountControl.deferRender(contentLayer);
+  return codexAccountControl.deferRender(contentLayer)
+    || agySwitcher?.deferRender(contentLayer) === true;
 }
 
 bridge.onRender(render);

@@ -3062,16 +3062,19 @@ test('EdgeDock defers account gestures without holding tooltip updates', () => {
   const source = fs.readFileSync(path.join(root, 'src/electron/renderer/edgeDock/dock.js'), 'utf8');
   const start = source.indexOf('function deferBubbleRender(');
   const end = source.indexOf('bridge.onRender(render);', start);
-  let accountHeld = false, tooltipHeld = false;
+  let accountHeld = false, agyHeld = false, tooltipHeld = false;
   const context = {
     contentLayer: {}, codexAccountControl: { deferRender: () => accountHeld },
+    agySwitcher: { deferRender: () => agyHeld },
     limitTooltipShouldHoldRender: () => tooltipHeld, limitTooltip: { pending: false }
   };
   vm.runInNewContext(source.slice(start, end), context);
   assert.equal(context.deferBubbleRender(), false);
   accountHeld = true;
   assert.equal(context.deferBubbleRender(), true, 'an in-progress account gesture keeps its DOM');
-  accountHeld = false; tooltipHeld = true;
+  accountHeld = false; agyHeld = true;
+  assert.equal(context.deferBubbleRender(), true, 'a hovered AGY account control keeps its DOM');
+  agyHeld = false; tooltipHeld = true;
   assert.equal(context.deferBubbleRender(), false, 'an open tooltip permits in-place updates');
   tooltipHeld = false;
   assert.equal(context.deferBubbleRender(), false, 'closing the tooltip releases the update');
