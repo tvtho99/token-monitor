@@ -4127,3 +4127,59 @@ test('detail size defaults to the fitted rail and validates its independent cust
   assert.equal(edgeDockBubbleScale({ edgeDockBubbleSize: 'custom', edgeDockBubbleCustomScale: 1.234 }), 1.25);
   assert.equal(edgeDockBubbleScale({ edgeDockBubbleSize: 'custom', edgeDockBubbleCustomScale: 9 }), 1.5);
 });
+
+test('transient failure with retained windows keeps the dimmed rail reading while preferring live accounts', () => {
+  const limitedClaude = provider('claude', {
+    status: 'sourceRateLimited',
+    windows: [
+      { kind: 'session', label: 'Session', remainingPercent: 94 },
+      { kind: 'weekly', label: 'Weekly', remainingPercent: 88 }
+    ]
+  });
+  const [single] = buildEdgeDockCells({ limits: { providers: [limitedClaude] } }, {});
+  assert.equal(single.status, 'error');
+  assert.equal(single.remainingPercent, 94);
+  assert.equal(single.severityPercent, 88);
+  assert.equal(single.windowKind, 'session');
+
+  // Pinned window also reads retained transient windows.
+  const weeklyKey = limitWindowKey(limitedClaude.windows[1]);
+  const [pinned] = buildEdgeDockCells(
+    { limits: { providers: [limitedClaude] } },
+    { items: normalizeEdgeDockItems([{ type: 'limit', provider: 'claude', windowKey: weeklyKey }]) }
+  );
+  assert.equal(pinned.status, 'error');
+  assert.equal(pinned.remainingPercent, 88);
+  assert.equal(pinned.windowKind, 'weekly');
+
+  // A live account always wins over a degraded account carrying an older lower reading.
+  const live = provider('claude', {
+    accountKey: 'live',
+    status: 'ok',
+    windows: [{ kind: 'session', label: 'Session', remainingPercent: 80 }]
+  });
+  const degraded = provider('claude', {
+    accountKey: 'limited',
+    status: 'sourceRateLimited',
+    windows: [{ kind: 'session', label: 'Session', remainingPercent: 20 }]
+  });
+  const [mixed] = buildEdgeDockCells({ limits: { providers: [degraded, live] } }, {});
+  assert.equal(mixed.status, 'ok');
+  assert.equal(mixed.remainingPercent, 80);
+  assert.equal(mixed.headlineAccount, require('../../src/electron/renderer/limits/resetMotion').providerKey(live));
+
+  // Stale records and non-transient failures still stay blank.
+  const stale = provider('claude', {
+    status: 'sourceRateLimited',
+    stale: true,
+    windows: [{ kind: 'session', label: 'Session', remainingPercent: 94 }]
+  });
+  const unauthorized = provider('claude', {
+    status: 'unauthorized',
+    windows: [{ kind: 'session', label: 'Session', remainingPercent: 94 }]
+  });
+  assert.equal(buildEdgeDockCells({ limits: { providers: [stale] } }, {})[0].remainingPercent, null);
+  assert.equal(buildEdgeDockCells({ limits: { providers: [stale] } }, {})[0].status, 'stale');
+  assert.equal(buildEdgeDockCells({ limits: { providers: [unauthorized] } }, {})[0].remainingPercent, null);
+  assert.equal(buildEdgeDockCells({ limits: { providers: [unauthorized] } }, {})[0].status, 'error');
+});

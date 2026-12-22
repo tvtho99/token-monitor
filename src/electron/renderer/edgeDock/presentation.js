@@ -25,6 +25,15 @@
 })(typeof window !== 'undefined' ? window : null, function createEdgeDockPresentation(trayText, balanceDisplay, limitProviders, dockItems, accountIdentity, sessionLive, usageAttributionRows, limitResetMotion, activityProviders, sessionRowsApi, periodRanges, usageItems) {
   // Every account is listed; the card scrolls when they outgrow the screen.
   const MAX_BUBBLE_ACCOUNTS = 50;
+  // Matches limits/runtime.js TRANSIENT_STATUSES: these keep the account's
+  // lastGood windows on screen after a failed probe (e.g. HTTP 429).
+  const RETAINED_TRANSIENT_STATUSES = new Set([
+    'timeout',
+    'rateLimited',
+    'sourceRateLimited',
+    'unavailable',
+    'error'
+  ]);
 
   function normalizedId(value) {
     return String(value || '').trim().toLowerCase();
@@ -128,23 +137,32 @@
 
   function accountSummary(provider, options, groupKey) {
     const pinnedWindowKey = groupKey ? '' : options.windowKey || '';
-    const selection = trayText.compactLimitSelection(groupKey ? {
-      ...provider,
-      windows: (provider.windows || []).filter((window) => dockItems.antigravityGroupKey(window) === groupKey)
-    } : provider);
-    const chosenWindow = pinnedWindowKey && provider?.status === 'ok' && !provider?.stale
-      ? dockItems.selectedLimitWindow(provider, pinnedWindowKey, options)
+    const isLive = provider?.status === 'ok' && !provider?.stale;
+    // The card renders retained lastGood windows during transient failures
+    // (such as Usage API 429). Mirror them on the rail as a dimmed error ring
+    // instead of dropping to `--`; stale synced records stay blank.
+    const isRetainedTransient = !provider?.stale
+      && RETAINED_TRANSIENT_STATUSES.has(provider?.status)
+      && Array.isArray(provider?.windows) && provider.windows.length > 0;
+    const readable = isLive || isRetainedTransient;
+    const readableProvider = isRetainedTransient ? { ...provider, status: 'ok' } : provider;
+    const selection = readable ? trayText.compactLimitSelection(groupKey ? {
+      ...readableProvider,
+      windows: (readableProvider.windows || []).filter((window) => dockItems.antigravityGroupKey(window) === groupKey)
+    } : readableProvider) : null;
+    const chosenWindow = pinnedWindowKey && readable
+      ? dockItems.selectedLimitWindow(readableProvider, pinnedWindowKey, options)
       : null;
     // A weekly cap at zero blocks the selected group even if its 5-hour
     // window still has room. The account-wide selection leaves groups independent.
     const exhaustedGroupWindow = groupKey && selection?.secondaryPercent === 0 && selection.primaryPercent !== 0
       ? selection.secondaryWindow : undefined;
     const headline = pinnedWindowKey
-      ? (chosenWindow && trayText.remainingPercent(chosenWindow, provider) !== null
-        ? { window: chosenWindow, remaining: trayText.remainingPercent(chosenWindow, provider) } : null)
-      : headlinePick(selection, exhaustedGroupWindow) || (groupKey ? null : balanceOnlyHeadline(provider, options.limitProviderHiddenItems));
+      ? (chosenWindow && trayText.remainingPercent(chosenWindow, readableProvider) !== null
+        ? { window: chosenWindow, remaining: trayText.remainingPercent(chosenWindow, readableProvider) } : null)
+      : headlinePick(selection, exhaustedGroupWindow) || (groupKey ? null : balanceOnlyHeadline(readableProvider, options.limitProviderHiddenItems));
     return {
-      status: provider?.status === 'ok' && !provider?.stale ? 'ok' : (provider?.stale ? 'stale' : 'error'),
+      status: isLive ? 'ok' : (provider?.stale ? 'stale' : 'error'),
       planLabel: String(provider?.planLabel || provider?.accountLabel || ''),
       accountKey: String(provider?.accountKey || ''),
       accountName: String(provider?.accountName || ''),
@@ -609,21 +627,35 @@
     // If the active row is hidden or has no usable value, fall back to the
     // tightest visible account rather than leaving the rail blank.
     let tightest = null;
+    let tightestRetained = null;
     // A money-only account has no percentage to compare, so it cannot join the
     // tightest race. It waits in its own lane and is used only when no account
     // reported a metered pool, which keeps a real quota headline first.
     let moneyOnly = null;
+    let moneyOnlyRetained = null;
     let groupSeverity = null;
+    let groupSeverityRetained = null;
     for (const account of projected) {
+      const isLive = account.summary.status === 'ok';
       const { severityPercent } = account.summary;
-      if (groupKey && severityPercent !== null && (groupSeverity === null || severityPercent < groupSeverity)) {
-        groupSeverity = severityPercent;
+      if (groupKey && severityPercent !== null) {
+        if (isLive && (groupSeverity === null || severityPercent < groupSeverity)) groupSeverity = severityPercent;
+        else if (!isLive && (groupSeverityRetained === null || severityPercent < groupSeverityRetained)) {
+          groupSeverityRetained = severityPercent;
+        }
       }
       if (account.summary.headlineRemaining === null) {
-        if (account.summary.headlineIsMoney) moneyOnly = closestToEmpty(moneyOnly, account);
+        if (account.summary.headlineIsMoney) {
+          if (isLive) moneyOnly = closestToEmpty(moneyOnly, account);
+          else moneyOnlyRetained = closestToEmpty(moneyOnlyRetained, account);
+        }
         continue;
       }
-      if (!tightest || account.summary.headlineRemaining < tightest.summary.headlineRemaining) tightest = account;
+      if (isLive) {
+        if (!tightest || account.summary.headlineRemaining < tightest.summary.headlineRemaining) tightest = account;
+      } else if (!tightestRetained || account.summary.headlineRemaining < tightestRetained.summary.headlineRemaining) {
+        tightestRetained = account;
+      }
     }
     const activeHeadline = id === 'codex' && options.accountMode !== 'lowest'
       ? projected.find((account) => account.summary.active
@@ -638,7 +670,7 @@
     const headline = specificMode
       ? (specificAccount && (specificAccount.summary.headlineRemaining !== null
         || specificAccount.summary.headlineIsMoney) ? specificAccount : null)
-      : activeHeadline || tightest || moneyOnly;
+      : activeHeadline || tightest || moneyOnly || tightestRetained || moneyOnlyRetained;
     const headlineWindow = headline?.summary.headlineWindow || null;
     const headlineCredits = headlineWindow && balanceDisplay.isCreditsWindow(headlineWindow)
       ? {
@@ -658,11 +690,13 @@
       kind: 'provider',
       provider: id,
       ...(options.pluginQuota ? { pluginQuota: options.pluginQuota } : {}),
-      status: headline ? 'ok' : (specificMode
+      status: headline ? headline.summary.status : (specificMode
         ? (specificAccount?.summary.status === 'stale' ? 'stale' : 'error')
         : (accounts.some((account) => account.summary.status === 'stale') ? 'stale' : 'error')),
       remainingPercent: headline ? headline.summary.headlineRemaining : null,
-      severityPercent: groupKey && !agyMode ? groupSeverity : headline?.summary.severityPercent ?? null,
+      severityPercent: groupKey && !agyMode
+        ? (groupSeverity ?? groupSeverityRetained)
+        : headline?.summary.severityPercent ?? null,
       windowKind: headlineWindow ? String(headlineWindow.kind || '') : '',
       // The headline window's cycle boundary plus the identities the Limits
       // view keys its rows on. The rail's refill motion needs them to tell a
