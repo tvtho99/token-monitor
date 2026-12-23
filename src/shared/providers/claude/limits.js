@@ -2323,8 +2323,17 @@ async function isClaudeCliAuthenticated(deps = {}) {
   if (typeof deps.isClaudeCliAuthenticated === 'function') {
     return await deps.isClaudeCliAuthenticated() === true;
   }
+  let authStdout = '';
+  const authDeps = deps.runClaudeAuthStatus ? deps : {
+    ...deps,
+    spawn: (command, args, options) => {
+      const child = (deps.spawn || spawn)(command, args, options);
+      child.stdout?.on?.('data', (chunk) => { authStdout += chunk.toString(); });
+      return child;
+    }
+  };
   try {
-    const clean = stripAnsiCodes(await runClaudeAuthStatus(deps)).trim();
+    const clean = stripAnsiCodes(await runClaudeAuthStatus(authDeps)).trim();
     const start = clean.indexOf('{');
     const end = clean.lastIndexOf('}');
     if (start === -1 || end < start) {
@@ -2337,6 +2346,16 @@ async function isClaudeCliAuthenticated(deps = {}) {
     const status = JSON.parse(clean.slice(start, end + 1));
     return status?.loggedIn === true;
   } catch (error) {
+    if (authStdout && error?.code !== 'REQUEST_TIMEOUT' && error?.name !== 'AbortError') {
+      try {
+        const clean = stripAnsiCodes(authStdout).trim();
+        const start = clean.indexOf('{');
+        const end = clean.lastIndexOf('}');
+        if (start !== -1 && end >= start && JSON.parse(clean.slice(start, end + 1))?.loggedIn === false) {
+          return false;
+        }
+      } catch (_) { /* unparseable stdout still gets noted below */ }
+    }
     if (error?.status !== 'notConfigured') {
       deps.noteLimitFailure?.(claudeCliFailure(error), { source: 'cli', stage: 'cli-auth' });
     }

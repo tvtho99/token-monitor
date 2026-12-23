@@ -2748,6 +2748,26 @@ test('Claude auth failure and unparseable output are reported via noteLimitFailu
     runClaudeAuthStatus: async () => '{"loggedIn":false}'
   }), false);
   assert.equal(noted.length, 2);
+
+  // Non-zero exit that still prints clean {"loggedIn":false} on stdout stays quiet.
+  assert.equal(await isClaudeCliAuthenticated({
+    platform: 'win32',
+    env: { USERPROFILE: 'C:\\Users\\Alice' },
+    existsSync: (candidate) => candidate === 'C:\\Users\\Alice\\.local\\bin\\claude.exe',
+    noteLimitFailure,
+    spawn: () => {
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      process.nextTick(() => {
+        child.stdout.emit('data', '{"loggedIn":false}');
+        child.emit('close', 1);
+      });
+      return child;
+    }
+  }), false);
+  assert.equal(noted.length, 2);
 });
 
 test('Claude OAuth 429 falls back to native Windows CLI, keeps plan label, and resolves cold OAuth identity', async (t) => {
