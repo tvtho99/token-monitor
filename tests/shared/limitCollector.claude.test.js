@@ -8,8 +8,9 @@ const path = require('node:path');
 const test = require('node:test');
 
 const { aggregateLimits } = require('../../src/shared/limits/core');
+const { hashKey } = require('../../src/shared/hashKey');
 const { claudeCommandCandidates, claudeWebCookie, fetchClaudeLimits, mapClaudeCliUsageToProvider, mapClaudeUsageToProvider, normalizeClaudeWebCookieInput } = require('../../src/shared/limits/collector');
-const { listClaudeWebOrganizations, rankClaudeCredentialFiles, runClaudeAuthStatus, touchClaudeAuthPath, wslClaudeCredentialPaths } = require('../../src/shared/providers/claude/limits');
+const { isClaudeCliAuthenticated, listClaudeWebOrganizations, rankClaudeCredentialFiles, runClaudeAuthStatus, touchClaudeAuthPath, wslClaudeCredentialPaths } = require('../../src/shared/providers/claude/limits');
 const { claudeProbeDir } = require('../../src/shared/providers/claude/probe');
 const probeTempRoot = process.platform === 'win32' ? os.homedir() : os.tmpdir();
 
@@ -897,7 +898,7 @@ test('Claude limits fall back to direct CLI usage in the probe directory on Wind
       ok: false,
       status: 500
     }),
-    existsSync: () => false,
+    existsSync: (candidate) => candidate === path.win32.join(fixtureDir, 'bin', 'claude.cmd'),
     isClaudeCliAuthenticated: async () => true,
     runClaudeVersion: async () => '',
     claudeProbeDir: path.join(fixtureDir, 'ignored-probe'),
@@ -907,6 +908,7 @@ test('Claude limits fall back to direct CLI usage in the probe directory on Wind
       return spawnUsage(command, args, options);
     }
   };
+  deps.env.PATH = path.win32.join(fixtureDir, 'bin');
   const provider = await fetchClaudeLimits({}, deps);
 
   assert.equal(spawnedCwd, await fs.realpath(probeDir));
@@ -1020,13 +1022,14 @@ test('Claude CLI fallback preserves the original error when auth is not positive
 
 test('Claude auth status uses cmd.exe without shell mode on Windows', async () => {
   let stdinEnded = false;
+  const cmdPath = 'C:\\Tools\\npm\\claude.cmd';
   const output = await runClaudeAuthStatus({
     platform: 'win32',
-    env: {},
-    existsSync: () => false,
+    env: { PATH: 'C:\\Tools\\npm' },
+    existsSync: (candidate) => candidate === cmdPath,
     spawn: (command, args, options) => {
       assert.equal(command, 'cmd.exe');
-      assert.deepEqual(args, ['/d', '/s', '/c', '""claude.cmd" auth status --json"']);
+      assert.deepEqual(args, ['/d', '/s', '/c', `""${cmdPath}" auth status --json"`]);
       assert.equal(options.shell, false);
       assert.equal(options.windowsVerbatimArguments, true);
       assert.equal(options.env.DISABLE_AUTOUPDATER, '1');
@@ -2642,4 +2645,210 @@ test('the prepaid TTL follows the limits refresh interval at twice its length', 
   nowMs += 61_000;
   await fetchClaudeLimits(options, deps);
   assert.equal(requests.filter((url) => url.includes('/prepaid/credits')).length, 1);
+});
+
+const CLAUDE_2_1_357_USAGE_FIXTURE = [
+  'You are currently using your subscription to power your Claude Code usage',
+  '',
+  'Current session: 2% used · 15m of 5h · resets Dec 23, 6:50pm (Asia/Ho_Chi_Minh)',
+  'Current week (all models): 26% used · day 4 of 7 · resets Dec 27, 2am (Asia/Ho_Chi_Minh)',
+  '',
+  "What's contributing to your usage?",
+  'Last 24h · 1070 requests · 16 sessions',
+  '  29%  Start fresh when you switch tasks · run /clear'
+].join('\n');
+
+test('Claude win32 candidates include %USERPROFILE%\\.local\\bin\\claude.exe before bare names', () => {
+  const userProfile = 'C:\\Users\\Alice';
+  const nativeExe = 'C:\\Users\\Alice\\.local\\bin\\claude.exe';
+  const candidates = claudeCommandCandidates({ USERPROFILE: userProfile }, 'win32');
+
+  assert.equal(candidates[0], nativeExe);
+  assert.ok(candidates.indexOf(nativeExe) < candidates.indexOf('claude.cmd'));
+  assert.ok(candidates.indexOf(nativeExe) < candidates.indexOf('claude.exe'));
+});
+
+test('Claude win32 PATH resolution picks claude.exe when claude.cmd is absent and skips missing CLIs', async () => {
+  const customDir = 'C:\\Tools\\ClaudeBin';
+  const customExe = 'C:\\Tools\\ClaudeBin\\claude.exe';
+  const calls = [];
+  const spawnWithOutput = (output) => (command, args) => {
+    calls.push({ command, args });
+    const child = new EventEmitter();
+    child.stdout = new EventEmitter();
+    child.stderr = new EventEmitter();
+    child.kill = () => {};
+    process.nextTick(() => {
+      child.stdout.emit('data', output);
+      child.emit('close', 0);
+    });
+    return child;
+  };
+
+  // Only claude.exe exists on PATH (no claude.cmd, no native install).
+  await runClaudeAuthStatus({
+    platform: 'win32',
+    env: { USERPROFILE: 'C:\\Users\\Alice', PATH: customDir },
+    existsSync: (candidate) => candidate === customExe,
+    spawn: spawnWithOutput('{"loggedIn":true}')
+  });
+  assert.equal(calls[0].command, customExe);
+
+  // Existing npm claude.cmd still works through cmd.exe.
+  const npmCmd = 'C:\\Users\\Alice\\AppData\\Roaming\\npm\\claude.cmd';
+  calls.length = 0;
+  await runClaudeAuthStatus({
+    platform: 'win32',
+    env: { USERPROFILE: 'C:\\Users\\Alice', APPDATA: 'C:\\Users\\Alice\\AppData\\Roaming', ComSpec: 'cmd.exe' },
+    existsSync: (candidate) => candidate === npmCmd,
+    spawn: spawnWithOutput('{"loggedIn":true}')
+  });
+  assert.equal(calls[0].command, 'cmd.exe');
+  assert.match(calls[0].args.join(' '), /claude\.cmd/);
+
+  // Relative PATH entries must never resolve from cwd; no CLI gives notConfigured.
+  await assert.rejects(
+    runClaudeAuthStatus({
+      platform: 'win32',
+      env: { USERPROFILE: 'C:\\Users\\Alice', PATH: '.' },
+      existsSync: (candidate) => candidate === 'claude.exe' || candidate === path.win32.join('.', 'claude.exe'),
+      spawn: () => { throw new Error('Should not spawn'); }
+    }),
+    (error) => error.status === 'notConfigured' && /Claude CLI not found/.test(error.message)
+  );
+});
+
+test('Claude auth failure and unparseable output are reported via noteLimitFailure while clean loggedIn:false is quiet', async () => {
+  const noted = [];
+  const noteLimitFailure = (error, meta) => noted.push({ error, meta });
+
+  // Launch failure (ENOENT).
+  assert.equal(await isClaudeCliAuthenticated({
+    noteLimitFailure,
+    runClaudeAuthStatus: async () => {
+      throw Object.assign(new Error('spawn claude.cmd ENOENT'), { code: 'ENOENT' });
+    }
+  }), false);
+  assert.equal(noted.length, 1);
+  assert.deepEqual(noted[0].meta, { source: 'cli', stage: 'cli-auth' });
+  assert.equal(noted[0].error.code, 'ENOENT');
+
+  // Unparseable output.
+  assert.equal(await isClaudeCliAuthenticated({
+    noteLimitFailure,
+    runClaudeAuthStatus: async () => 'not json at all'
+  }), false);
+  assert.equal(noted.length, 2);
+  assert.deepEqual(noted[1].meta, { source: 'cli', stage: 'cli-auth' });
+  assert.equal(noted[1].error.name, 'SyntaxError');
+
+  // Clean loggedIn:false must not be noted.
+  assert.equal(await isClaudeCliAuthenticated({
+    noteLimitFailure,
+    runClaudeAuthStatus: async () => '{"loggedIn":false}'
+  }), false);
+  assert.equal(noted.length, 2);
+});
+
+test('Claude OAuth 429 falls back to native Windows CLI, keeps plan label, and resolves cold OAuth identity', async (t) => {
+  const fixtureDir = await fs.mkdtemp(path.join(probeTempRoot, 'claude-win-native-'));
+  t.after(() => fs.rm(fixtureDir, { recursive: true, force: true }));
+  t.mock.method(os, 'userInfo', () => ({ homedir: fixtureDir }));
+  const nativeExe = path.win32.join(fixtureDir, '.local', 'bin', 'claude.exe');
+  const spawned = [];
+  const deps = {
+    platform: 'win32',
+    env: { USERPROFILE: fixtureDir },
+    now: () => Date.parse('2026-12-23T07:06:00Z'),
+    claudeCredentialPath: path.win32.join(fixtureDir, '.claude', '.credentials.json'),
+    providerRuntimeState: new Map(),
+    stat: async () => ({ mtimeMs: 1 }),
+    readFile: async () => JSON.stringify({
+      claudeAiOauth: {
+        accessToken: 'oauth-token',
+        refreshToken: 'refresh-token',
+        expiresAt: Date.parse('2026-12-24T00:00:00Z'),
+        subscriptionType: 'pro'
+      }
+    }),
+    fetch: async (url) => {
+      if (url.includes('/api/oauth/profile')) {
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            account: { uuid: 'acct-uuid', email: 'owner@example.com' },
+            organization: { uuid: 'org-uuid' }
+          })
+        };
+      }
+      return { ok: false, status: 429 };
+    },
+    existsSync: (candidate) => candidate === nativeExe,
+    execFile: (command, args, _options, callback) => {
+      spawned.push({ command, args });
+      const output = args.includes('--version')
+        ? '2.1.357 (Claude Code)'
+        : CLAUDE_2_1_357_USAGE_FIXTURE;
+      process.nextTick(() => callback(null, output, ''));
+      return { pid: 1234, kill: () => true, stdin: { end: () => {} } };
+    },
+    spawn: (command, args) => {
+      spawned.push({ command, args });
+      const child = new EventEmitter();
+      child.stdout = new EventEmitter();
+      child.stderr = new EventEmitter();
+      child.kill = () => {};
+      process.nextTick(() => {
+        child.stdout.emit('data', '{"loggedIn":true}');
+        child.emit('close', 0);
+      });
+      return child;
+    }
+  };
+
+  const provider = await fetchClaudeLimits({}, deps);
+  assert.equal(provider.source, 'cli');
+  assert.equal(provider.status, 'ok');
+  assert.equal(provider.accountLabel, 'Pro');
+  assert.equal(provider.accountEmail, 'owner@example.com');
+  assert.equal(provider.accountKey, hashKey('claude-account', 'account:acct-uuid:organization:org-uuid'));
+  assert.equal(provider.windows.find((w) => w.kind === 'session')?.usedPercent, 2);
+  assert.equal(provider.windows.find((w) => w.kind === 'weekly')?.usedPercent, 26);
+  assert.ok(spawned.every((call) => call.command === nativeExe));
+});
+
+test('Claude CLI 2.1.357 usage fixture parses to 2/26 and omits Fable when absent', () => {
+  const provider = mapClaudeCliUsageToProvider(CLAUDE_2_1_357_USAGE_FIXTURE, {
+    now: new Date('2026-12-23T07:06:00Z'),
+    updatedAt: '2026-12-23T07:06:00Z'
+  });
+
+  const session = provider.windows.find((w) => w.kind === 'session');
+  const weeklies = provider.windows.filter((w) => w.kind === 'weekly');
+  assert.equal(session?.usedPercent, 2);
+  assert.equal(weeklies.length, 1);
+  assert.equal(weeklies[0].usedPercent, 26);
+});
+
+test('Claude CLI usage parses Fable weekly window after all-models weekly and ignores other scoped weekly lines', () => {
+  const text = [
+    'Current session: 2% used · resets Dec 23, 6:50pm (Asia/Ho_Chi_Minh)',
+    'Current week (all models): 26% used · resets Dec 27, 2am (Asia/Ho_Chi_Minh)',
+    'Current week (Fable): 14% used · resets Dec 27, 2am (Asia/Ho_Chi_Minh)',
+    'Current week (Opus): 88% used · resets Dec 27, 2am (Asia/Ho_Chi_Minh)'
+  ].join('\n');
+
+  const provider = mapClaudeCliUsageToProvider(text, {
+    now: new Date('2026-12-23T07:06:00Z'),
+    updatedAt: '2026-12-23T07:06:00Z'
+  });
+
+  const weeklies = provider.windows.filter((w) => w.kind === 'weekly');
+  assert.equal(weeklies.length, 2);
+  assert.equal(weeklies[0].label, '');
+  assert.equal(weeklies[0].usedPercent, 26);
+  assert.equal(weeklies[1].label, 'Fable');
+  assert.equal(weeklies[1].usedPercent, 14);
+  assert.equal(typeof weeklies[1].resetsAt, 'string');
 });

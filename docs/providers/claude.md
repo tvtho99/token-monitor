@@ -74,6 +74,8 @@ The single-credential `fetchClaudeLimits()` remains the form validator and uses 
 2. Claude Code OAuth credentials discovered from env/file, Windows Credential Manager or macOS Keychain;
 3. the authenticated Claude CLI usage screen as a fallback only for not-configured, rate-limited, unavailable or generic OAuth failures.
 
+On Windows, CLI discovery checks `%USERPROFILE%\.local\bin\claude.exe` before other install paths and resolves bare names (`claude.cmd`, `claude.exe`, `claude`) strictly against absolute entries in the child `PATH`, skipping missing candidates and never resolving from the current directory. Failed or unparseable CLI auth checks are reported as diagnostic failure notes (`cli`/`cli-auth`) while leaving the published OAuth error unchanged; a clean `loggedIn: false` remains quiet. When falling back after an OAuth 429 with a cold identity cache, the collector attempts `resolveClaudeOauthIdentity()` before publishing so the CLI row shares the OAuth account key, and keeps the OAuth credential plan label when the CLI output omits one.
+
 The desktop **Allow Claude CLI fallback** setting defaults on. Turning it off prevents limits collection from launching Claude CLI for auth checks, `/usage` or delegated macOS `/status` credential refresh. Web and direct OAuth requests continue; non-macOS OAuth token refresh does not require CLI and remains available. Failed reads use the normal limits-runtime error and last-good retention behavior. The setting applies to this device, not other devices contributing quota readings.
 
 An identity-resolution failure after successful OAuth quota is not allowed to fall through and mint a differently keyed CLI row. The limits runtime retains the previous stable account instead.

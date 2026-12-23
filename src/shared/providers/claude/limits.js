@@ -1495,8 +1495,10 @@ async function fetchClaudeLimits(options = {}, deps = {}) {
   const webCookie = claudeWebCookie(deps.env || process.env, options);
   if (webCookie) return fetchClaudeWebLimits(webCookie, deps, options);
   let oauthIdentity = null;
+  let oauthCredentials = null;
   try {
     let credentials = await readClaudeCredentials(deps).catch(limitStage('credentials'));
+    oauthCredentials = credentials;
     oauthIdentity = claudeCachedIdentity(
       claudeOauthIdentityFingerprint(credentials),
       deps,
@@ -1510,6 +1512,7 @@ async function fetchClaudeLimits(options = {}, deps = {}) {
       try {
         const previousCredentials = credentials;
         credentials = await refreshClaudeCredentials(credentials, deps, options);
+        oauthCredentials = credentials;
         carryClaudeCachedIdentity(previousCredentials, credentials, deps);
       } catch (_) { /* fall through; reactive retry below may still succeed */ }
     }
@@ -1521,6 +1524,7 @@ async function fetchClaudeLimits(options = {}, deps = {}) {
       if (error?.status !== 'unauthorized') throw error;
       const previousCredentials = credentials;
       credentials = await refreshClaudeCredentials(credentials, deps, options);
+      oauthCredentials = credentials;
       carryClaudeCachedIdentity(previousCredentials, credentials, deps);
       usage = await callClaudeUsage(credentials.accessToken, deps);
     }
@@ -1531,6 +1535,7 @@ async function fetchClaudeLimits(options = {}, deps = {}) {
       if (error?.cause?.status !== 'unauthorized') throw error;
       const previousCredentials = credentials;
       credentials = await refreshClaudeCredentials(credentials, deps, options);
+      oauthCredentials = credentials;
       carryClaudeCachedIdentity(previousCredentials, credentials, deps);
       oauthIdentity = await resolveClaudeOauthIdentity(credentials, deps);
     }
@@ -1551,13 +1556,22 @@ async function fetchClaudeLimits(options = {}, deps = {}) {
     try {
       if (!await isClaudeCliAuthenticated(deps)) throw error;
       const text = await runClaudeUsageCli(deps);
+      if (error?.status === 'sourceRateLimited' && oauthCredentials && !oauthIdentity) {
+        try {
+          oauthIdentity = await resolveClaudeOauthIdentity(oauthCredentials, deps);
+        } catch (_) { /* keep today's behavior when identity lookup fails */ }
+      }
       const provider = mapClaudeCliUsageToProvider(text, {
         updatedAt: nowIso(nowMs),
         now: new Date(nowMs)
       });
-      if (!oauthIdentity) return provider;
+      const accountLabel = provider.accountLabel || oauthCredentials?.accountLabel || '';
+      if (!oauthIdentity) {
+        return accountLabel === provider.accountLabel ? provider : { ...provider, accountLabel };
+      }
       return {
         ...provider,
+        accountLabel,
         accountKey: oauthIdentity.accountKey,
         accountEmail: oauthIdentity.accountEmail,
         accountName: oauthIdentity.accountName
@@ -1596,6 +1610,7 @@ function claudeQuotaSection(line) {
   if (!normalized.startsWith('currentweek')) return '';
   const suffix = normalized.slice('currentweek'.length);
   if (!suffix || suffix.startsWith('allmodels') || /^[0-9]/.test(suffix)) return 'weekly';
+  if (/^fable(?:[0-9]|$)/.test(suffix)) return 'fable-weekly';
   return 'other-weekly';
 }
 
@@ -1727,8 +1742,10 @@ function parseClaudeCliUsageText(text, now = new Date()) {
   const lines = clean.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
   const sessionPercentLeft = extractClaudePercent(lines, 'session');
   const weeklyPercentLeft = extractClaudePercent(lines, 'weekly');
+  const fableWeeklyPercentLeft = extractClaudePercent(lines, 'fable-weekly');
   let primaryResetDescription = extractClaudeReset(lines, 'session');
   let secondaryResetDescription = extractClaudeReset(lines, 'weekly');
+  const fableWeeklyResetDescription = extractClaudeReset(lines, 'fable-weekly');
   // PTY redraws can emit both reset rows after the weekly heading. Recover only
   // when a distinct date-shaped reset proves reordering; weekly resets may also
   // legitimately be time-only, so their section ownership otherwise wins.
@@ -1749,10 +1766,13 @@ function parseClaudeCliUsageText(text, now = new Date()) {
   return {
     sessionPercentLeft,
     weeklyPercentLeft,
+    fableWeeklyPercentLeft,
     primaryResetDescription,
     secondaryResetDescription,
+    fableWeeklyResetDescription,
     primaryResetsAt: parseClaudeResetDate(primaryResetDescription, now),
     secondaryResetsAt: parseClaudeResetDate(secondaryResetDescription, now),
+    fableWeeklyResetsAt: parseClaudeResetDate(fableWeeklyResetDescription, now),
     accountEmail,
     accountName: accountOrganization,
     accountLabel,
@@ -1773,9 +1793,17 @@ function cliWindow(kind, percentLeft, resetDescription, resetsAt, windowMinutes)
 
 function mapClaudeCliUsageToProvider(text, meta = {}) {
   const parsed = parseClaudeCliUsageText(text, meta.now || new Date());
+  const fableWindow = cliWindow(
+    'weekly',
+    parsed.fableWeeklyPercentLeft,
+    parsed.fableWeeklyResetDescription,
+    parsed.fableWeeklyResetsAt,
+    CLAUDE_WEEKLY_WINDOW_MINUTES
+  );
   const windows = [
     cliWindow('session', parsed.sessionPercentLeft, parsed.primaryResetDescription, parsed.primaryResetsAt, CLAUDE_SESSION_WINDOW_MINUTES),
-    cliWindow('weekly', parsed.weeklyPercentLeft, parsed.secondaryResetDescription, parsed.secondaryResetsAt, CLAUDE_WEEKLY_WINDOW_MINUTES)
+    cliWindow('weekly', parsed.weeklyPercentLeft, parsed.secondaryResetDescription, parsed.secondaryResetsAt, CLAUDE_WEEKLY_WINDOW_MINUTES),
+    fableWindow ? { ...fableWindow, label: 'Fable' } : null
   ].filter(Boolean);
   return normalizeLimitProvider({
     provider: 'claude',
@@ -1798,6 +1826,7 @@ function claudeCommandCandidates(env = process.env, platform = process.platform)
     const localAppData = envValue(env, 'LOCALAPPDATA');
     const appData = envValue(env, 'APPDATA');
     const userProfile = envValue(env, 'USERPROFILE');
+    if (userProfile) candidates.push(pathApi.join(userProfile, '.local', 'bin', 'claude.exe'));
     if (localAppData) {
       candidates.push(
         pathApi.join(localAppData, 'Programs', 'claude', 'claude.exe'),
@@ -1824,11 +1853,44 @@ function claudeCommandCandidates(env = process.env, platform = process.platform)
 
 function existingClaudeCommandCandidates(candidates, deps = {}) {
   const existsSync = deps.existsSync || fs.existsSync;
-  const pathApi = pathApiForPlatform(deps.platform || process.platform);
-  return candidates.filter((candidate) => {
-    if (!pathApi.isAbsolute(candidate)) return true;
-    return existsSync(candidate);
-  });
+  const platform = deps.platform || process.platform;
+  const pathApi = pathApiForPlatform(platform);
+  if (platform !== 'win32') {
+    return candidates.filter((candidate) => {
+      if (!pathApi.isAbsolute(candidate)) return true;
+      return existsSync(candidate);
+    });
+  }
+  const env = deps.env || process.env;
+  const hasExplicitCommand = Boolean(env.TOKEN_MONITOR_CLAUDE_COMMAND);
+  const pathEnv = withClaudePathHints(env, platform);
+  const pathKey = Object.keys(pathEnv).find((key) => key.toLowerCase() === 'path') || 'PATH';
+  const pathDirs = String(pathEnv[pathKey] || '')
+    .split(pathDelimiterForPlatform(platform))
+    .map((dir) => dir.trim().replace(/^"(.*)"$/, '$1'))
+    .filter((dir) => dir && pathApi.isAbsolute(dir));
+  const resolved = [];
+  for (const candidate of candidates) {
+    if (pathApi.isAbsolute(candidate)) {
+      if (existsSync(candidate)) resolved.push(candidate);
+      continue;
+    }
+    if (hasExplicitCommand) {
+      resolved.push(candidate);
+      continue;
+    }
+    if (/[\\/]/.test(candidate)) continue;
+    // Never resolve bare names from the current directory: search only the
+    // PATH directories the child will receive.
+    for (const dir of pathDirs) {
+      const fullPath = pathApi.join(dir, candidate);
+      if (existsSync(fullPath)) {
+        resolved.push(fullPath);
+        break;
+      }
+    }
+  }
+  return uniqueStrings(resolved);
 }
 
 function withClaudePathHints(env = process.env, platform = process.platform) {
@@ -1850,7 +1912,12 @@ function withClaudePathHints(env = process.env, platform = process.platform) {
       );
     }
     if (appData) hints.push(pathApi.join(appData, 'npm'));
-    if (userProfile) hints.push(pathApi.join(userProfile, '.npm-global'));
+    if (userProfile) {
+      hints.push(
+        pathApi.join(userProfile, '.local', 'bin'),
+        pathApi.join(userProfile, '.npm-global')
+      );
+    }
   } else {
     hints.push('/opt/homebrew/bin', '/usr/local/bin', '/usr/bin', '/bin');
     if (env.HOME) hints.push(path.join(env.HOME, '.npm-global', 'bin'), path.join(env.HOME, '.local', 'bin'));
@@ -2128,11 +2195,14 @@ function claudeDirectInvocation(command, args, platform, env) {
 async function runClaudeDirectCommand(args, deps = {}, timeoutMs = 12000, captured = false) {
   const platform = deps.platform || process.platform;
   const env = deps.env || process.env;
-  const command = existingClaudeCommandCandidates(claudeCommandCandidates(env, platform), deps)[0];
+  const childEnv = deps.resolveLimitsCliEnv ? await deps.resolveLimitsCliEnv(env, deps.signal) : env;
+  const command = existingClaudeCommandCandidates(
+    claudeCommandCandidates(env, platform),
+    { ...deps, env: childEnv }
+  )[0];
   if (!command) throw errorWithStatus('notConfigured', 'Claude CLI not found');
   const invocation = claudeDirectInvocation(command, args, platform, env);
   const run = captured ? runClaudeCapturedCommand : runProcessText;
-  const childEnv = deps.resolveLimitsCliEnv ? await deps.resolveLimitsCliEnv(env, deps.signal) : env;
   return run(invocation.command, invocation.args, {
     ...deps,
     env: withClaudePathHints(childEnv, platform),
@@ -2257,10 +2327,19 @@ async function isClaudeCliAuthenticated(deps = {}) {
     const clean = stripAnsiCodes(await runClaudeAuthStatus(deps)).trim();
     const start = clean.indexOf('{');
     const end = clean.lastIndexOf('}');
-    if (start === -1 || end < start) return false;
+    if (start === -1 || end < start) {
+      deps.noteLimitFailure?.(
+        new SyntaxError('Claude CLI auth status returned unparseable output'),
+        { source: 'cli', stage: 'cli-auth' }
+      );
+      return false;
+    }
     const status = JSON.parse(clean.slice(start, end + 1));
     return status?.loggedIn === true;
-  } catch (_) {
+  } catch (error) {
+    if (error?.status !== 'notConfigured') {
+      deps.noteLimitFailure?.(claudeCliFailure(error), { source: 'cli', stage: 'cli-auth' });
+    }
     return false;
   }
 }
