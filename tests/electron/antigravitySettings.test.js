@@ -445,13 +445,13 @@ test('Antigravity settings use the device-specific key to rename and reorder the
   const settings = {};
   const cli = { source: 'cli', accountKey: 'cli-key', status: 'ok' };
   let local = [];
-  let list;
+  let list, rows;
   const owner = create({
     initial: {}, document: { getElementById: () => node },
     window: { tokenMonitor: {}, TokenMonitorLegacyAccountList: {
       create(options) {
         list = options;
-        return { update() {} };
+        return { update(accounts) { rows = accounts; } };
       }
     } },
     getSettings: () => settings, isSettingsSurfaceVisible: () => true,
@@ -461,9 +461,11 @@ test('Antigravity settings use the device-specific key to rename and reorder the
     t: key => key
   });
   owner.renderAntigravityStatus();
-  assert.deepEqual(list.localAccounts(), []);
+  owner.refreshReadings();
+  assert.deepEqual(rows, []);
   local = [cli];
-  const [row] = list.localAccounts();
+  owner.refreshReadings();
+  const [row] = rows;
   assert.equal(row.accountKey, cli.accountKey);
   assert.equal(row.canPause, false);
   assert.equal(list.sourceLabel(row), 'settings.limits.sources.cli');
@@ -485,7 +487,8 @@ test('Antigravity settings use the device-specific key to rename and reorder the
   }
 
   settings.antigravityQuotaSource = 'oauth';
-  assert.deepEqual(list.localAccounts(), []);
+  owner.refreshReadings();
+  assert.deepEqual(rows, []);
 });
 
 test('Antigravity account service exposes transient login status and opens only the active login URL', async () => {
@@ -633,4 +636,42 @@ test('Antigravity owner renders copyable OAuth URL, handles open/copy actions, a
   finishAdd({ ok: true, accounts: [] });
   await pending;
   assert.equal(owner.state.antigravityLoginUrl, '');
+});
+
+test('Antigravity rows redraw their switch action when the AGY switcher state changes', () => {
+  const { createDocument } = require('./accountOwnerDom.fixture.cjs');
+  const { create } = require('../../src/electron/renderer/limits/providerOwners/antigravity');
+  const document = createDocument();
+  for (const id of ['agySwitcherPanel', 'antigravityAccountStatus', 'antigravityAccountList',
+    'antigravityAccountErrorMessage', 'antigravityLoginStatus', 'antigravityAddAccountButton', 'antigravityCancelLoginButton']) {
+    const node = document.createElement('div');
+    node.id = id;
+    document.root.append(node);
+  }
+  const settings = {
+    antigravityQuotaSource: 'auto',
+    antigravityManagedAccounts: [{ id: 'a', accountKey: 'key-a', accountEmail: 'a@example.test', enabled: true }]
+  };
+  let switcherOptions;
+  let active = false;
+  const owner = create({
+    document, initial: {}, getSettings: () => settings, getAccountContext: () => ({ settings }), preserveScroll: fn => fn(),
+    localProviderStatuses: () => [], strictLocalProviderStatuses: () => [], setAccountGroupExpanded() {},
+    isSettingsSurfaceVisible: () => true, accountShellApi: require('../../src/electron/renderer/limits/accountShell'),
+    t: key => key, renderSettingsSummaries() {},
+    window: {
+      TokenMonitorLegacyAccountList: require('../../src/electron/renderer/limits/legacyAccountList'),
+      TokenMonitorAgySwitcher: { create(options) {
+        switcherOptions = options;
+        return { sync() {}, busy: () => false, inlineAction: () => (active ? { current: true, label: 'active' } : null) };
+      } },
+      tokenMonitor: { agySwitcher: { run() {} }, antigravity: {} }
+    }
+  });
+  owner.renderAntigravityStatus();
+  const row = () => document.getElementById('antigravityAccountList').querySelector('.slot-row');
+  assert.equal(row().classList.contains('is-current'), false);
+  active = true;
+  switcherOptions.onChange();
+  assert.equal(row().classList.contains('is-current'), true);
 });

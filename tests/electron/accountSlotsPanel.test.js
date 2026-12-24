@@ -8,6 +8,7 @@ const { createAccountSlotService } = require('../../src/electron/limits/accountS
 const { LIMIT_PROVIDER_REGISTRY } = require('../../src/shared/limits/registry');
 const { isProviderStale } = require('../../src/shared/limits/core');
 const { translate } = require('../../src/electron/renderer/i18n');
+const { maskEmailAddress } = require('../../src/electron/renderer/accountIdentity');
 const t = (key, params) => translate('en', key, params);
 class Node {
   constructor(tag, document) {
@@ -218,6 +219,29 @@ test('rename Enter saves, Escape cancels; pushes retain input, caret and open me
   h.click(h.row('a'), 'Rename');
   await h.row('a').querySelector('.slot-rename').key('Escape');
   assert.equal(h.calls.length, 1);
+});
+test('a refused name stays on its field without a failed-operation message', async () => {
+  const h = harness();
+  const message = h.panel.element.querySelector('.slot-message');
+  h.ipc.rename = async () => ({ ok: false, errorCode: 'invalidName' });
+  h.click(h.row('a'), 'Rename');
+  const input = h.row('a').querySelector('.slot-rename'); input.value = 'https://example.com';
+  await input.key('Enter');
+  assert.equal(input.attributes['aria-invalid'], 'true');
+  assert.equal(h.row('a').querySelector('.slot-rename'), input);
+  assert.equal(message.textContent, '');
+  h.ipc.rename = async () => ({ ok: true, accounts: h.slots });
+  input.value = 'Work';
+  await input.key('Enter');
+  assert.equal(h.row('a').querySelector('.slot-rename'), undefined);
+});
+test('a provider email shown as the account name is masked once', () => {
+  const h = harness(t, 'qoder', undefined, value => maskEmailAddress(value));
+  h.slots[1].label = '';
+  h.slots[1].accountEmail = 'a@example.com';
+  h.update();
+  assert.match(h.row('a').textContent, /a\*\*\*@example\.com/);
+  assert.doesNotMatch(h.row('a').textContent, /a\*{4}@/);
 });
 test('different-account replacement offers add, preserves drafts across pushes and clears after save', async () => {
   const h = harness(); h.verdict = { saved: false, verdict: 'differentAccount' };
@@ -499,6 +523,54 @@ test('Antigravity Settings can sort a remote CLI row before its local peer', () 
   panel.update([local], [], { records: [remote], localDeviceId: 'mac-a', presentation: { order: ['cli-mac-b', 'cli-mac-a'] } });
   const rows = panel.element.querySelector('.slot-list').children.filter(node => node.dataset.slotId);
   assert.deepEqual(rows.map(row => row.dataset.slotId), ['remote:mac-b:cli-mac-b', 'local-cli']);
+});
+
+for (const action of ['rename', 'editPlanLabel']) {
+  test(`Antigravity ${action} draft belongs to the CLI account that opened it`, async () => {
+    const h = harness();
+    const panel = createPanel({ form: { id: 'antigravity', fields: [] }, label: 'Antigravity',
+      document: h.document, t, ipc: h.ipc, preserveScroll: fn => fn(), onChanged() {} });
+    h.document.root.append(panel.element);
+    const update = accountKey => panel.update(
+      [{ id: 'local-cli', source: 'local-cli', accountKey, enabled: true }],
+      [{ provider: 'antigravity', source: 'cli', accountKey, status: 'ok', accountEmail: `${accountKey}@example.test` }]
+    );
+    update('a');
+    const row = [...panel.element.walk()].find(node => node.dataset.slotId === 'local-cli');
+    const open = () => {
+      [...row.walk()].find(node => node.dataset.slotAction === action).click();
+      return row.querySelector('.slot-rename');
+    };
+    const draft = open();
+    draft.value = 'Draft A';
+    update('b');
+    assert.equal(draft.isConnected, false);
+    await draft.listeners.blur();
+    assert.deepEqual(h.calls, []);
+    const next = open();
+    next.value = 'Draft B';
+    update('b');
+    assert.equal(row.querySelector('.slot-rename'), next);
+    const saving = next.listeners.blur();
+    update('c');
+    await saving;
+    assert.deepEqual(h.calls, [['presentation', 'antigravity', 'b', action === 'rename' ? 'rename' : 'planLabel', 'Draft B']]);
+  });
+}
+
+test('Antigravity Settings ignores a device label once the CLI identifies an account', () => {
+  const h = harness();
+  const panel = createPanel({ form: { id: 'antigravity', fields: [] }, label: 'Antigravity',
+    document: h.document, t, ipc: h.ipc, preserveScroll: fn => fn(), onChanged() {} });
+  h.document.root.append(panel.element);
+  const reading = { provider: 'antigravity', source: 'cli', accountKey: 'google@example.com', accountEmail: 'google@example.com', status: 'ok', windows: [{ kind: 'weekly', usedPercent: 25 }] };
+  panel.update(
+    [{ id: 'local-cli', source: 'local-cli', accountKey: 'cli-device', accountKeyAliases: ['google@example.com'], enabled: true }],
+    [reading],
+    { presentation: { planLabels: { 'cli-device': 'Google AI Pro' } } }
+  );
+  const row = [...panel.element.walk()].find(node => node.dataset.slotId === 'local-cli');
+  assert.doesNotMatch(row.textContent, /Google AI Pro/);
 });
 
 test('stale translations describe data rather than expired credentials', () => {
@@ -1365,6 +1437,18 @@ for (const mode of ['rename', 'editor', 'menu']) test(`drag is suppressed while 
   if (mode === 'menu') h.row('a').querySelector('.plugin-more').click();
   h.press('b'); h.emit('pointermove', 0);
   assert.equal(h.listeners.has('pointermove'), false);
+}));
+
+test('a replacement account in the same slot invalidates a frozen drag', () => withDrag(async h => {
+  const slots = h.service.list('qoder').accounts;
+  h.panel.update(slots, []);
+  h.layout();
+  h.press('b'); h.emit('pointermove', 10);
+  h.panel.update(slots.map(slot => slot.id === 'b' ? { ...slot, accountKey: 'successor' } : slot), []);
+  h.emit('pointerup', 10); await h.flush();
+  assert.deepEqual(h.calls, []);
+  assert.deepEqual(h.panel.element.querySelector('.slot-list').children.filter(node => node.dataset.slotId)
+    .map(node => node.dataset.slotId), ['a', 'b']);
 }));
 
 test('a changed account set invalidates a frozen drag', () => withDrag(async h => {
