@@ -146,12 +146,12 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
   repairClientSyncLock: (clientId) => ipcRenderer.invoke('usage:repairClientSyncLock', clientId),
   openExternal: (url) => ipcRenderer.invoke('app:openExternal', url),
   openUserData: () => ipcRenderer.invoke('app:openUserData'),
+  replayOnboarding: () => ipcRenderer.invoke('onboarding:replay'),
   ...(typeof process !== 'undefined' && process.platform === 'win32' ? {
     agySwitcher: {
       run: (command, input) => ipcRenderer.invoke('agy-switcher:run', command, input)
     }
   } : {}),
-
   antigravity: {
     accounts: () => ipcRenderer.invoke('antigravity:accounts'),
     addAccount: () => ipcRenderer.invoke('antigravity:addAccount'),
@@ -242,6 +242,8 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
     isKeychainEnabled: () => ipcRenderer.invoke('cursor:isKeychainEnabled'),
     setKeychainEnabled: enabled => ipcRenderer.invoke('cursor:setKeychainEnabled', enabled),
     loginManual: (token) => ipcRenderer.invoke('cursor:loginManual', token),
+    loginBrowser: () => ipcRenderer.invoke('cursor:loginBrowser'),
+    cancelBrowserLogin: () => ipcRenderer.invoke('cursor:cancelBrowserLogin'),
     setAccountEnabled: (accountId, enabled) => ipcRenderer.invoke('cursor:setAccountEnabled', accountId, enabled),
     logout: (accountId) => ipcRenderer.invoke('cursor:logout', accountId),
     status: (options = {}) => ipcRenderer.invoke('cursor:status', options)
