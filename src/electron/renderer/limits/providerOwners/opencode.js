@@ -11,6 +11,7 @@
  */ function create(host) {
  let accountList;
  let profileLoadFailed = false;
+ let latestRepresentedKeys = new Set();
  // Host exposes named capabilities, never the application state object.
  const { document, window, setAccountGroupExpanded, isSettingsSurfaceVisible, renderAccountShellError, accountProfileRequests, accountProfileStatuses, t, renderSettingsSummaries, setAccountShellError, accountShellApi, encodeURIComponent, accountProfileSaves } = host;
  const state = {opencodeProfileCount: host.initial.opencodeProfileCount};
@@ -332,8 +333,26 @@ function renderOpenCodeProfiles() {
       accountList = window.TokenMonitorLegacyAccountList.create({
       busy: () => document.getElementById('opencodeCookieSubmit')?.disabled === true,
       // A saved profile may hold an API key, a Web cookie or both; its reading names the lane.
-      sourceLabel: (account, reading) => account.source === 'ambient' ? t(account.ambientKind === 'oauth' ? 'settings.limits.sources.oauth' : 'settings.limits.sources.file') : account.source === 'environment' ? t('settings.limits.sources.env')
+      sourceLabel: (account, reading) => account.source === 'orca' ? t('settings.limits.sources.orca')
+        : account.source === 'ambient' ? t(account.ambientKind === 'oauth' ? 'settings.limits.sources.oauth' : 'settings.limits.sources.file')
+        : account.source === 'environment' ? t('settings.limits.sources.env')
         : reading?.source === 'web' ? t('settings.limits.sources.web') : reading?.source === 'api' ? t('settings.limits.sources.apiKey') : '',
+      detailText: account => account.source === 'orca' ? t('settings.limits.sources.orca') : '',
+      localAccounts: (readings) => {
+        return (readings || [])
+          .filter(row => row.sourceDetail === 'orca' && row.accountKey && !latestRepresentedKeys.has(row.accountKey))
+          .map(row => ({
+            id: `orca:${row.accountKey}`,
+            source: 'orca',
+            sourceName: t('settings.limits.sources.orca'),
+            accountKey: row.accountKey,
+            accountName: row.accountName || t('settings.limits.sources.orca'),
+            enabled: true,
+            canPause: false,
+            canReplace: false,
+            removable: false
+          }));
+      },
       editor: { submit: 'opencodeCookieSubmit', nodes: ['opencodeAddDetails', 'opencodeProfileList'], visibility: 'opencodeAddDetails', replaceVisibility: 'opencodeProfileList', cancel: () => setOpenCodeAddExpanded(false) },
         document, provider: 'opencode', label: host.providerLabel || 'OpenCode',
     add: () => setOpenCodeAddExpanded(document.getElementById('opencodeAddDetails')?.classList.contains('hidden')), container: common, t, bridge: window.tokenMonitor,
@@ -363,6 +382,11 @@ function renderOpenCodeProfiles() {
       listEl.append(notice);
     }
     profileLoadFailed = false;
+    latestRepresentedKeys = new Set([
+      ...(hasAmbient && ambientAccountKey ? [ambientAccountKey] : []),
+      ...entries.map(([, profile]) => profile.accountKey).filter(Boolean),
+      ...(environmentAccountKey ? [environmentAccountKey] : [])
+    ]);
     accountList.update([
       ...(hasAmbient ? [{ id: 'ambient:', source: 'ambient', ambientKind, accountKey: ambientAccountKey, accountName: t('settings.opencode.ambientName'), enabled: ambientEnabled, removable: false, canReplace: hasAmbientKey }] : []),
       ...entries.map(([name, profile]) => ({ id: `profile:${name}`, profileName: name, accountKey: profile.accountKey, accountKeyAliases: profile.accountKeyAliases, accountName: name, enabled: profile.enabled })),

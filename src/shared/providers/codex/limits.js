@@ -21,6 +21,15 @@ const {
 } = require('./auth');
 const { hashKey } = require('../../hashKey');
 const {
+  discoverOrcaCodexProfiles,
+  orcaCodexMetadataByProfile,
+  readOrcaAccountSnapshot
+} = require('../../orcaAccounts');
+const {
+  discoverExternalOAuthForProvider,
+  isExternalOAuthSourceDetail
+} = require('../../externalOAuthSources');
+const {
   TOKEN_MONITOR_USER_AGENT,
   cleanPlanText,
   displayPlanText,
@@ -1294,7 +1303,7 @@ async function readCodexUsageOrRpc(deps = {}) {
   const readOAuth = async () => {
     let oauthAuthSnapshot = null;
     try {
-      oauthAuthSnapshot = readCodexOAuthAuth(deps);
+      oauthAuthSnapshot = deps.codexOAuthAuthSnapshot || readCodexOAuthAuth(deps);
     } catch (error) {
       if (oauthReader === fetchCodexUsage) throw error;
     }
@@ -1313,6 +1322,10 @@ async function readCodexUsageOrRpc(deps = {}) {
     return await readOAuth();
   } catch (error) {
     oauthError = error;
+    if (deps.skipCodexRpcFallback) {
+      error.codexSource = 'oauth';
+      throw error;
+    }
     transientRpcFallback = codexOAuthCanFallbackToRpc(
       error,
       deps,
@@ -1357,18 +1370,24 @@ async function readCodexUsageOrRpc(deps = {}) {
 
 async function fetchManagedCodexAccountLimits(account, _options = {}, deps = {}) {
   const nowMs = (deps.now || Date.now)();
+  const sourceDetail = isExternalOAuthSourceDetail(account?.source) ? account.source : 'managed';
+  const isExternal = sourceDetail !== 'managed';
   const env = {
     ...(deps.env || process.env),
-    CODEX_HOME: account.homePath
+    ...(account.homePath ? { CODEX_HOME: account.homePath } : {})
   };
   const pathApi = pathApiForPlatform(deps.platform || process.platform);
   const accountDeps = {
     ...deps,
     env,
-    codexAuthPath: account.authPath || pathApi.join(account.homePath, 'auth.json'),
-    codexAccountId: account.workspaceAccountId || undefined
+    ...(account.auth && account.accessToken
+      ? { codexOAuthAuthSnapshot: { auth: account.auth, accessToken: account.accessToken } }
+      : { codexAuthPath: account.authPath || pathApi.join(account.homePath, 'auth.json') }),
+    codexAccountId: account.workspaceAccountId || undefined,
+    // Never spawn codex CLI against Orca's, OpenCode's, or Pi's private stores.
+    ...(isExternal && !deps.readCodexRpc ? { skipCodexRpcFallback: true } : {})
   };
-  const initialAuth = readLiveCodexAuth(accountDeps);
+  const initialAuth = account.auth || readLiveCodexAuth(accountDeps);
   const initialAuthIdentity = initialAuth
     ? codexAuthIdentity(initialAuth)
     : { email: '', accountLabel: '', providerAccountId: '', accountKey: '' };
@@ -1388,7 +1407,7 @@ async function fetchManagedCodexAccountLimits(account, _options = {}, deps = {})
       workspaceKind: account.workspaceKind,
       updatedAt: nowIso(nowMs),
       source: result.source,
-      sourceDetail: 'managed'
+      sourceDetail
     });
   } catch (error) {
     const email = account.email || initialAuthIdentity.email;
@@ -1400,7 +1419,7 @@ async function fetchManagedCodexAccountLimits(account, _options = {}, deps = {})
       accountName: account.workspaceLabel,
       workspaceKind: account.workspaceKind,
       source: error.codexSource || 'oauth',
-      sourceDetail: 'managed',
+      sourceDetail,
       status: providerStatusFromError(error),
       updatedAt: nowIso(nowMs),
       windows: []
@@ -1457,26 +1476,88 @@ async function fetchLiveCodexAccount(deps = {}, nowMs = Date.now(), managedAccou
   });
 }
 
+async function discoverOrcaCodexAccountsForSync(options = {}, deps = {}) {
+  if (options.orcaAccountSyncEnabled === false || deps.probe === true || deps.orcaAccountSync === false) return [];
+  if ((deps.codexAuthPath || deps.readCodexUsage || deps.readCodexRpc)
+    && !deps.discoverOrcaCodexProfiles && !deps.discoverExternalOAuthForProvider) return [];
+  let profiles;
+  try {
+    profiles = (deps.discoverOrcaCodexProfiles || discoverOrcaCodexProfiles)(deps);
+  } catch (_) {
+    profiles = [];
+  }
+  let snapshot = null;
+  let meta = { byId: new Map(), byIdentity: new Map() };
+  if (profiles.length > 0 || deps.readOrcaAccountSnapshot) {
+    try {
+      snapshot = await readOrcaAccountSnapshot(deps);
+      meta = orcaCodexMetadataByProfile(snapshot);
+    } catch (error) {
+      if (deps.signal?.aborted) throw error;
+    }
+  }
+  const enrichedOrca = profiles.map((profile) => {
+    const enriched = meta.byId.get(profile.profileId)
+      || (profile.email && profile.workspaceAccountId
+        ? meta.byIdentity.get(`${profile.email}:${profile.workspaceAccountId}`)
+        : null);
+    if (!enriched) return profile;
+    const workspaceAccountId = profile.workspaceAccountId || enriched.workspaceAccountId;
+    const email = profile.email || enriched.email;
+    return {
+      ...profile,
+      email,
+      workspaceAccountId,
+      workspaceLabel: profile.workspaceLabel || enriched.workspaceLabel || '',
+      accountKey: profile.accountKey || resolvedCodexAccountKey(email, workspaceAccountId, profile.id)
+    };
+  });
+
+  let externalEntries;
+  try {
+    externalEntries = discoverExternalOAuthForProvider('codex', deps, snapshot);
+  } catch (_) {
+    externalEntries = [];
+  }
+  const externalAccounts = externalEntries.map((entry) => ({
+    id: `${entry.sourceDetail}:${entry.sourceId}`,
+    email: entry.email || '',
+    accountKey: entry.accountKey || resolvedCodexAccountKey(entry.email, entry.workspaceAccountId, entry.sourceId),
+    accountLabel: entry.accountLabel || '',
+    workspaceAccountId: entry.workspaceAccountId || '',
+    workspaceLabel: entry.workspaceLabel || '',
+    workspaceKind: '',
+    auth: entry.auth,
+    accessToken: entry.accessToken,
+    enabled: true,
+    source: entry.sourceDetail
+  }));
+  return [...enrichedOrca, ...externalAccounts];
+}
+
 async function fetchCodexLimits(options = {}, deps = {}) {
   const nowMs = (deps.now || Date.now)();
   const scope = options.limitRefreshScope?.provider === 'codex'
     ? options.limitRefreshScope
     : null;
+  const matchesManagedScope = (account, expectedDetail) => {
+    if (!scope) return true;
+    if (scope.sourceDetail && scope.sourceDetail !== expectedDetail) return false;
+    const accountKey = managedCodexAccountKey(account, {}, account.email);
+    if (scope.accountKey) return accountKey === scope.accountKey;
+    if (scope.accountEmail) return account.email === scope.accountEmail;
+    if (scope.accountLabel) return account.accountLabel === scope.accountLabel;
+    return false;
+  };
   const managedAccounts = normalizeCodexManagedAccounts(options.codexManagedAccounts || deps.codexManagedAccounts)
     .filter((account) => account.enabled !== false)
-    .filter((account) => {
-      if (!scope) return true;
-      if (scope.sourceDetail && scope.sourceDetail !== 'managed') return false;
-      const accountKey = managedCodexAccountKey(account, {}, account.email);
-      if (scope.accountKey) return accountKey === scope.accountKey;
-      if (scope.accountEmail) return account.email === scope.accountEmail;
-      if (scope.accountLabel) return account.accountLabel === scope.accountLabel;
-      return false;
-    });
+    .filter((account) => matchesManagedScope(account, 'managed'));
+  const allOrcaAccounts = await discoverOrcaCodexAccountsForSync(options, deps);
+  const orcaAccounts = allOrcaAccounts.filter((account) => matchesManagedScope(account, account.source || 'orca'));
   let includeLiveAccount = options.includeLiveCodexAccount !== false;
   if (scope) {
     if (scope.sourceDetail) {
-      includeLiveAccount = includeLiveAccount && scope.sourceDetail !== 'managed';
+      includeLiveAccount = includeLiveAccount && scope.sourceDetail !== 'managed' && !isExternalOAuthSourceDetail(scope.sourceDetail);
     } else if (scope.accountKey) {
       includeLiveAccount = includeLiveAccount && readLiveCodexIdentity(deps).accountKey === scope.accountKey;
     }
@@ -1488,12 +1569,21 @@ async function fetchCodexLimits(options = {}, deps = {}) {
   // would put the whole provider into backoff, retrying an account that is
   // gone. The next provider-wide poll marks the missing identity unavailable.
   const liveInScope = (live) => !scope || rowMatchesScope(live, scope);
+  const retiredOrcaRows = (seenKeys) => {
+    if (scope) return [];
+    return (options.previousLimits?.providers || [])
+      .filter((row) => row.provider === 'codex' && isExternalOAuthSourceDetail(row.sourceDetail) && row.accountKey && !seenKeys.has(`key:${row.accountKey}`))
+      .map((row) => ({ provider: 'codex', accountKey: row.accountKey, removed: true }));
+  };
   // Single live account: keep the original single-provider shape (and error
   // propagation) so a signed-out/not-configured state surfaces as before.
-  if (managedAccounts.length === 0) {
+  if (managedAccounts.length === 0 && orcaAccounts.length === 0) {
     if (!includeLiveAccount) return [];
-    const live = await fetchLiveCodexAccount(deps, nowMs);
-    return liveInScope(live) ? live : [];
+    const live = await fetchLiveCodexAccount(deps, nowMs, allOrcaAccounts);
+    const liveRow = liveInScope(live) ? live : null;
+    const removals = retiredOrcaRows(new Set(liveRow?.accountKey ? [`key:${liveRow.accountKey}`] : []));
+    if (removals.length) return liveRow ? [liveRow, ...removals] : removals;
+    return liveRow || [];
   }
 
   const providers = [];
@@ -1513,7 +1603,7 @@ async function fetchCodexLimits(options = {}, deps = {}) {
   // only live account just drops out, leaving the managed accounts.
   if (includeLiveAccount) {
     try {
-      const live = await fetchLiveCodexAccount(deps, nowMs, managedAccounts);
+      const live = await fetchLiveCodexAccount(deps, nowMs, [...managedAccounts, ...allOrcaAccounts]);
       if (liveInScope(live)) {
         providers.push(live);
         markSeen(live);
@@ -1526,6 +1616,15 @@ async function fetchCodexLimits(options = {}, deps = {}) {
     providers.push(provider);
     markSeen(provider);
   }
+  for (const account of orcaAccounts) {
+    const key = managedCodexAccountKey(account, {}, account.email);
+    if (key && seen.has(`key:${key}`)) continue;
+    const provider = await fetchManagedCodexAccountLimits(account, options, deps);
+    if (alreadySeen(provider)) continue;
+    providers.push(provider);
+    markSeen(provider);
+  }
+  providers.push(...retiredOrcaRows(seen));
   return providers;
 }
 

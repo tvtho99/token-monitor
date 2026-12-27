@@ -66,7 +66,10 @@ function renderCodexAccounts() {
 
   const accounts = state.settings?.codexManagedAccounts || [];
   if (!accountList) accountList = window.TokenMonitorLegacyAccountList.create({
-      sourceLabel: (_account, reading) => {
+      sourceLabel: (account, reading) => {
+        const externalDetail = ['orca', 'opencode', 'pi'].includes(account.source) ? account.source
+          : ['orca', 'opencode', 'pi'].includes(reading?.sourceDetail) ? reading.sourceDetail : '';
+        if (externalDetail) return t(`settings.limits.sources.${externalDetail}`);
         const source = reading?.source === 'rpc' ? reading.sourceDetail : reading?.source;
         return t(`settings.limits.sources.${source === 'app' ? 'desktop' : source === 'cli' ? 'cli' : 'oauth'}`);
       },
@@ -75,7 +78,7 @@ function renderCodexAccounts() {
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     inlineAction: (account, name) => {
       if (isActiveAccount(account)) return { current: true, label: t('settings.codex.currentAccount') };
-      if (account.source === 'remote' || !account.enabled || !window.tokenMonitor.codex.switchSystemAccount) return null;
+      if (account.source === 'remote' || ['orca', 'opencode', 'pi'].includes(account.source) || !account.enabled || !window.tokenMonitor.codex.switchSystemAccount) return null;
       const pending = host.accountControl.stateSignature()[0] === account.id;
       const label = t(pending ? 'limits.codex.switching' : 'limits.codex.switchAccount');
       return { label, ariaLabel: `${label} · ${name}`, pending, run: () => host.accountControl.switchTo(account.id) };
@@ -83,7 +86,30 @@ function renderCodexAccounts() {
     setTooltip: host.setDetailTooltip && ((element, entries) => host.setDetailTooltip(element, entries, { centered: true })),
     detailText: account => {
       const workspace = account.workspaceLabel || (account.workspaceKind === 'personal' ? t('settings.codex.personalWorkspace') : '');
-      return state.settings?.maskLimitAccountEmails ? host.accountIdentityApi.maskEmailAddress(workspace) : workspace;
+      const maskedWorkspace = state.settings?.maskLimitAccountEmails ? host.accountIdentityApi.maskEmailAddress(workspace) : workspace;
+      const externalLabel = ['orca', 'opencode', 'pi'].includes(account.source) ? t(`settings.limits.sources.${account.source}`) : '';
+      const parts = [maskedWorkspace, externalLabel].filter(Boolean);
+      return parts.join(' · ');
+    },
+    localAccounts: () => {
+      const managed = state.settings?.codexManagedAccounts || [];
+      const represented = new Set(managed.map(account => account.accountKey).filter(Boolean));
+      const readings = (host.strictLocalProviderStatuses || host.localProviderStatuses)('codex');
+      return readings
+        .filter(row => ['orca', 'opencode', 'pi'].includes(row.sourceDetail) && row.accountKey && !represented.has(row.accountKey))
+        .map(row => ({
+          id: `${row.sourceDetail}:${row.accountKey}`,
+          source: row.sourceDetail,
+          sourceName: t(`settings.limits.sources.${row.sourceDetail}`),
+          accountKey: row.accountKey,
+          accountEmail: row.accountEmail || '',
+          accountName: row.accountName || '',
+          planLabel: row.accountLabel || '',
+          workspaceLabel: row.accountName || '',
+          enabled: true,
+          canPause: false,
+          removable: false
+        }));
     },
     enabled: (account, value) => window.tokenMonitor.codex.setAccountEnabled(account.id, value),
     remove: account => window.tokenMonitor.codex.removeAccount(account.id),

@@ -114,7 +114,9 @@ function claudeWebSettingsAccounts(providers) {
 function claudeAutomaticAccounts(providers, accounts) {
   return automaticAccounts.accountsFromReadings('claude', providers, {
     represented: accounts, localDeviceId: host.getAccountContext().localDeviceId, label: host.providerLabel || 'Claude',
-    sourceName: reading => t(`settings.limits.sources.${reading.source}`)
+    sourceName: reading => t(['orca', 'opencode', 'pi'].includes(reading.sourceDetail)
+      ? `settings.limits.sources.${reading.sourceDetail}`
+      : `settings.limits.sources.${reading.source}`)
   });
 }
 
@@ -144,6 +146,7 @@ function renderClaudeWebAccounts() {
       edit: editClaudeWebAccount,
       // Login health belongs to the saved Web credential, not merged OAuth quota.
       secondaryText: account => account.source === 'automatic' && account.accountKey && (account.observation.accountName || account.accountEmail) ? account.sourceName : '',
+      detailText: account => account.source === 'automatic' && ['orca', 'opencode', 'pi'].includes(account.observation?.sourceDetail) ? t(`settings.limits.sources.${account.observation.sourceDetail}`) : '',
       statusReading: (account, reading) => {
         if (account.source === 'remote') return reading;
         if (account.source === 'automatic') return account.observation;

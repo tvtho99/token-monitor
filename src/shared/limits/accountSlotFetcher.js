@@ -2,6 +2,7 @@
 'use strict';
 
 const { ambientAccounts } = require('./ambientAccounts');
+const { isExternalOAuthSourceDetail } = require('../externalOAuthSources');
 const { hashKey } = require('../hashKey');
 const { nowIso, providerStatusFromError } = require('./providerHelpers');
 const { accountSlotKey, normalizeAccountSlots, defaultAccountValues, hasAccountCredential, accountValuesFingerprint } = require('./accountSlots');
@@ -242,7 +243,7 @@ function createAccountSlotFetcher(entry) {
         if (!answers.length && check && !check.keyless) continue;
         if (!answers.length) answers.push({ provider: entry.id, status: 'unavailable', windows: [], updatedAt: nowIso((deps.now || Date.now)()) });
         for (const row of answers) {
-          if (account.id.startsWith('discovered-')) row.sourceDetail = 'app';
+          if (account.id.startsWith('discovered-') && !isExternalOAuthSourceDetail(row.sourceDetail)) row.sourceDetail = 'app';
           // The runtime files every row of an account-scoped dispatch under the
           // scope identity, so a scoped answer stays on that key and changes
           // nothing remembered; a held provisional key's recovery moves on the
@@ -331,7 +332,7 @@ function createAccountSlotFetcher(entry) {
       // runtime accepted, not from what earlier passes meant to retire, means a
       // superseded pass loses nothing: the next one sees the same leftovers.
       if (!scopeKey && complete) {
-        const previousAppRows = (options.previousLimits?.providers || []).filter((/** @type {any} */ row) => row.provider === entry.id && row.sourceDetail === 'app');
+        const previousAppRows = (options.previousLimits?.providers || []).filter((/** @type {any} */ row) => row.provider === entry.id && (row.sourceDetail === 'app' || isExternalOAuthSourceDetail(row.sourceDetail)));
         // An unknown credential key may be a rotated token for a held account.
         // A previously successful identity only preserves itself. Failure-only
         // rows never confirm a rotated key, even after repeated attempts.

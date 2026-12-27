@@ -16,6 +16,15 @@ const { abortError, runWithProbeDeadline } = require('../../probeDeadline');
 const { claudeWebAccountMetadata, normalizeClaudeManagedAccounts } = require('./webAccounts');
 const { hashKey } = require('../../hashKey');
 const { listRunningWslDistros } = require('../../wslUsage');
+const {
+  discoverOrcaClaudeProfiles,
+  orcaClaudeMetadataByProfile,
+  readOrcaAccountSnapshot
+} = require('../../orcaAccounts');
+const {
+  discoverExternalOAuthForProvider,
+  isExternalOAuthSourceDetail
+} = require('../../externalOAuthSources');
 const { CLAUDE_PROBE_ARGS, prepareClaudeProbeDir } = require('./probe');
 const {
   PLAN_LABEL_ALIASES,
@@ -582,6 +591,7 @@ function mapClaudeUsageToProvider(usage, meta = {}) {
     accountName: meta.accountName || '',
     accountEmail: meta.accountEmail || '',
     source: meta.source || 'oauth',
+    ...(meta.sourceDetail ? { sourceDetail: meta.sourceDetail } : {}),
     status: 'ok',
     updatedAt: meta.updatedAt,
     windows,
@@ -1359,6 +1369,111 @@ async function refreshClaudeCredentials(currentCredentials, deps = {}, options =
   return { ...currentCredentials, ...refreshed };
 }
 
+function orcaClaudeProfilesForSync(options = {}, deps = {}) {
+  if (options.orcaAccountSyncEnabled === false || deps.probe === true || deps.orcaAccountSync === false) return [];
+  if (deps.claudeCredentialPath && !deps.discoverOrcaClaudeProfiles) return [];
+  try {
+    return (deps.discoverOrcaClaudeProfiles || discoverOrcaClaudeProfiles)(deps);
+  } catch (_) {
+    return [];
+  }
+}
+
+function claudeFallbackIdentityFromOauth(oauth, meta = null) {
+  const accountId = String(oauth?.accountUuid || oauth?.account_uuid || '').trim();
+  const organizationId = String(oauth?.organizationUuid || oauth?.organization_uuid || meta?.organizationUuid || '').trim();
+  const accountEmail = String(meta?.email || '').trim().toLowerCase();
+  const stableIdentity = claudeStableIdentity(accountId, organizationId, accountEmail);
+  if (!stableIdentity) return null;
+  return {
+    accountKey: hashKey('claude-account', stableIdentity),
+    accountEmail,
+    accountName: String(meta?.organizationName || '').trim()
+  };
+}
+
+function externalClaudeOAuthEntriesForSync(options = {}, deps = {}, orcaSnapshot = null) {
+  if (options.orcaAccountSyncEnabled === false || deps.probe === true || deps.orcaAccountSync === false) return [];
+  if (deps.claudeCredentialPath && !deps.discoverExternalOAuthForProvider) return [];
+  try {
+    return discoverExternalOAuthForProvider('claude', deps, orcaSnapshot);
+  } catch (_) {
+    return [];
+  }
+}
+
+async function fetchExternalClaudeCredentialsLimits(credentials, oauth, meta, sourceDetail, deps = {}) {
+  const nowMs = (deps.now || Date.now)();
+  const fallbackIdentity = claudeFallbackIdentityFromOauth(oauth, meta);
+  // Refresh in memory only: never overwrite Orca's, OpenCode's, or Pi's credential files.
+  const refreshInMemory = async (current) => {
+    if (!current.refreshToken) throw errorWithStatus('unauthorized', 'No refresh token available');
+    const refreshed = await refreshClaudeAccessToken(current.refreshToken, deps).catch(limitStage('oauth-refresh'));
+    const next = { ...current, ...refreshed };
+    carryClaudeCachedIdentity(current, next, deps);
+    return next;
+  };
+
+  if (credentials.refreshToken && (!credentials.accessToken || (credentials.expiresAt && credentials.expiresAt - nowMs < CLAUDE_REFRESH_LEEWAY_MS))) {
+    try {
+      credentials = await refreshInMemory(credentials);
+    } catch (_) { /* fall through; reactive retry below may still succeed */ }
+  }
+  if (!credentials.accessToken) throw errorWithStatus('unauthorized', 'Claude OAuth access token missing');
+
+  let usage;
+  try {
+    usage = await callClaudeUsage(credentials.accessToken, deps);
+  } catch (error) {
+    if (error?.status !== 'unauthorized' || !credentials.refreshToken) throw error;
+    credentials = await refreshInMemory(credentials);
+    usage = await callClaudeUsage(credentials.accessToken, deps);
+  }
+
+  let identity;
+  try {
+    identity = await resolveClaudeOauthIdentity(credentials, deps);
+  } catch (error) {
+    if (error?.cause?.status === 'unauthorized' && credentials.refreshToken) {
+      try {
+        credentials = await refreshInMemory(credentials);
+        identity = await resolveClaudeOauthIdentity(credentials, deps);
+      } catch (retryError) {
+        if (fallbackIdentity) identity = fallbackIdentity;
+        else throw retryError;
+      }
+    } else if (fallbackIdentity) {
+      identity = fallbackIdentity;
+    } else {
+      throw error;
+    }
+  }
+  return mapClaudeUsageToProvider(usage, {
+    ...identity,
+    accountEmail: identity?.accountEmail || meta?.email || '',
+    accountName: identity?.accountName || meta?.organizationName || '',
+    accountLabel: credentials.accountLabel,
+    updatedAt: nowIso(nowMs),
+    now: deps.now,
+    source: 'oauth',
+    sourceDetail
+  });
+}
+
+async function fetchOrcaClaudeProfileLimits(profile, meta, _options = {}, deps = {}) {
+  const raw = await readJsonFile(profile.credentialPath, deps);
+  const fileShape = raw && typeof raw === 'object' && raw.claudeAiOauth ? 'claudeAiOauth' : 'root';
+  const oauth = extractClaudeOauth(raw);
+  const credentials = claudeCredentialsFromOauth(oauth, {
+    source: 'file',
+    filePath: profile.credentialPath,
+    fileShape,
+    identity: `orca:${profile.profileId}:${oauth?.subscriptionType || ''}:${oauth?.rateLimitTier || ''}`
+  });
+  if (!credentials) return null;
+  return fetchExternalClaudeCredentialsLimits(credentials, oauth, meta, 'orca', deps);
+}
+
 // The single-credential probe remains the save-time validator. Runtime fans out
 // the saved Web sessions alongside the automatic OAuth/CLI lane.
 async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
@@ -1369,12 +1484,14 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
   const web = [...accounts, ...(legacyCookie ? [{
     id: 'legacy', cookie: legacyCookie, organizationId: options.claudeWebOrganizationId || ''
   }] : [])];
+  const orcaProfiles = orcaClaudeProfilesForSync(options, deps);
+  const externalOAuthEntries = externalClaudeOAuthEntriesForSync(options, deps);
   const scope = options.limitRefreshScope;
   const scopeId = String(scope?.accountId || scope?.managedAccountId || '');
   const scopeField = ['accountKey', 'accountEmail', 'accountName'].find((key) => scope?.[key]);
   const matchesScope = (row) => !scopeField
     || String(row?.[scopeField] || '').toLowerCase() === String(scope[scopeField]).toLowerCase();
-  if (!scopeField && !scopeId && !web.length && !options.previousLimits?.providers?.some((row) => row.provider === 'claude')) {
+  if (!scopeField && !scopeId && !web.length && !orcaProfiles.length && !externalOAuthEntries.length && !options.previousLimits?.providers?.some((row) => row.provider === 'claude')) {
     // This lane is the OAuth/CLI one, so a cold-start failure belongs to it.
     return fetchClaudeLimits({ ...options, claudeWebCookie: '' }, deps).catch((error) => {
       deps.noteLimitFailure?.(error, { source: 'oauth' });
@@ -1440,7 +1557,7 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
   }
   let local;
   try {
-    if (!scopeId && (scope?.reconcileSources || !scopeField || !rows.some((row) => row.status === 'ok' && matchesScope(row)))) {
+    if (!scopeId && !isExternalOAuthSourceDetail(scope?.sourceDetail) && (scope?.reconcileSources || !scopeField || !rows.some((row) => row.status === 'ok' && matchesScope(row)))) {
       local = await runWithProbeDeadline(({ signal }) => fetchClaudeLimits({ ...options, claudeWebCookie: '' }, { ...deps, signal }), {
         signal: deps.signal, deadlineMs: deps.claudeLocalAccountTimeoutMs || 120000
       });
@@ -1452,13 +1569,110 @@ async function fetchClaudeAccountsLimits(options = {}, deps = {}) {
     local = { provider: 'claude', status: error?.status || 'unavailable', windows: [] };
     rows.push(local);
   }
+  const seenExternalTokens = new Set();
+  const seenHealthyKeys = new Set(rows.filter((row) => row?.status === 'ok' && row.accountKey).map((row) => row.accountKey));
+  let orcaSnapshot = null;
+  let orcaMeta = new Map();
+  if ((orcaProfiles.length > 0 || externalOAuthEntries.length > 0) && !scopeId) {
+    try {
+      orcaSnapshot = await readOrcaAccountSnapshot(deps);
+      orcaMeta = orcaClaudeMetadataByProfile(orcaSnapshot);
+    } catch (_) {
+      if (deps.signal?.aborted) throw abortError(deps.signal);
+    }
+    for (const profile of orcaProfiles) {
+      if (deps.signal?.aborted) throw abortError(deps.signal);
+      if (scope?.sourceDetail && scope.sourceDetail !== 'orca') continue;
+      const meta = orcaMeta.get(profile.profileId) || null;
+      let hintedIdentity = null;
+      let rawOauth = null;
+      try {
+        const raw = await readJsonFile(profile.credentialPath, deps);
+        rawOauth = extractClaudeOauth(raw);
+        hintedIdentity = claudeFallbackIdentityFromOauth(rawOauth, meta);
+      } catch (_) {}
+      if (rawOauth?.accessToken) seenExternalTokens.add(String(rawOauth.accessToken));
+      // Avoid a duplicate OAuth call when Orca mirrors an already-healthy account.
+      if (hintedIdentity?.accountKey && seenHealthyKeys.has(hintedIdentity.accountKey)) continue;
+      if (scopeField && hintedIdentity && !matchesScope(hintedIdentity)) continue;
+      try {
+        const row = await runWithProbeDeadline(({ signal }) => (
+          fetchOrcaClaudeProfileLimits(profile, meta, options, { ...deps, signal })
+        ), { signal: deps.signal, deadlineMs: deps.claudeAccountTimeoutMs || 45000 });
+        if (row) {
+          rows.push(row);
+          if (row.status === 'ok' && row.accountKey) seenHealthyKeys.add(row.accountKey);
+        }
+      } catch (error) {
+        if (deps.signal?.aborted) throw abortError(deps.signal);
+        deps.noteLimitFailure?.(error, { source: 'oauth' });
+        if (hintedIdentity?.accountKey) {
+          rows.push(normalizeLimitProvider({
+            provider: 'claude',
+            ...hintedIdentity,
+            source: 'oauth',
+            sourceDetail: 'orca',
+            status: error?.status || 'unavailable',
+            updatedAt: nowIso((deps.now || Date.now)()),
+            windows: []
+          }));
+        }
+      }
+    }
+    const allExternalEntries = orcaSnapshot
+      ? externalClaudeOAuthEntriesForSync(options, deps, orcaSnapshot)
+      : externalOAuthEntries;
+    for (const entry of allExternalEntries) {
+      if (deps.signal?.aborted) throw abortError(deps.signal);
+      if (scope?.sourceDetail && scope.sourceDetail !== entry.sourceDetail) continue;
+      if (entry.accessToken && seenExternalTokens.has(entry.accessToken)) continue;
+      const meta = { email: entry.email || '', organizationName: '' };
+      const hintedIdentity = claudeFallbackIdentityFromOauth(entry, meta);
+      if (hintedIdentity?.accountKey && seenHealthyKeys.has(hintedIdentity.accountKey)) continue;
+      if (scopeField && hintedIdentity && !matchesScope(hintedIdentity)) continue;
+      if (entry.accessToken) seenExternalTokens.add(entry.accessToken);
+      const credentials = {
+        source: entry.sourceDetail,
+        accessToken: entry.accessToken,
+        refreshToken: entry.refreshToken,
+        expiresAt: entry.expiresAt,
+        identity: `${entry.sourceDetail}:${entry.sourceId}`,
+        accountLabel: claudePlanLabelFromParts(entry.subscriptionType, entry.rateLimitTier)
+      };
+      try {
+        const row = await runWithProbeDeadline(({ signal }) => (
+          fetchExternalClaudeCredentialsLimits(credentials, entry, meta, entry.sourceDetail, { ...deps, signal })
+        ), { signal: deps.signal, deadlineMs: deps.claudeAccountTimeoutMs || 45000 });
+        if (row) {
+          rows.push(row);
+          if (row.status === 'ok' && row.accountKey) seenHealthyKeys.add(row.accountKey);
+        }
+      } catch (error) {
+        if (deps.signal?.aborted) throw abortError(deps.signal);
+        deps.noteLimitFailure?.(error, { source: 'oauth' });
+        if (hintedIdentity?.accountKey) {
+          rows.push(normalizeLimitProvider({
+            provider: 'claude',
+            ...hintedIdentity,
+            source: 'oauth',
+            sourceDetail: entry.sourceDetail,
+            status: error?.status || 'unavailable',
+            updatedAt: nowIso((deps.now || Date.now)()),
+            windows: []
+          }));
+        }
+      }
+    }
+  }
   const localIdentityMissing = local?.status === 'notConfigured';
   const represented = new Set(rows.map((row) => row.accountKey).filter(Boolean));
   for (const previous of options.previousLimits?.providers || []) {
     if (scopeField || scopeId) break;
     if (previous.provider !== 'claude' || !previous.accountKey || represented.has(previous.accountKey)) continue;
     const retired = previous.source === 'web' ? !unidentifiedWebFailure
-      : local?.status === 'ok' || localIdentityMissing;
+      : isExternalOAuthSourceDetail(previous.sourceDetail)
+        ? (options.orcaAccountSyncEnabled === false || (!orcaProfiles.length && !externalOAuthEntries.length) || local?.status === 'ok' || localIdentityMissing)
+        : local?.status === 'ok' || localIdentityMissing;
     if (retired) rows.push({ provider: 'claude', accountKey: previous.accountKey, removed: true });
   }
   // Anonymous failures cannot stand in for every saved account in the runtime.

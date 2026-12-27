@@ -36,6 +36,7 @@ type RendererContext = {
   effectiveRates: Record<string, number> | null;
   rateCache: { rates: Record<string, number>, date: string, source: string, fetchedAt: number } | null;
   windowToggleShortcutStatus: object;
+  orcaAppInstalled?: boolean;
 };
 
 // Only registry declarations are static. Freeze detached data so a main-process
@@ -114,6 +115,7 @@ export function projectRendererSettings(settings: Settings, runtime: RendererCon
     currencyRatesEffective: runtime.effectiveRates || currency.resolveEffectiveRates(runtime.rateCache?.rates || {}, settings.currencyRates || {}),
     currencyRateInfo: exchange.cachedRateInfo(runtime.rateCache, currency.normalizeCurrency(settings.currency)),
     windowToggleShortcutStatus: runtime.windowToggleShortcutStatus,
+    orcaAppInstalled: Boolean(runtime.orcaAppInstalled),
     networkProxySource: proxy.networkProxySource(settings, env)
   };
 }

@@ -9,7 +9,7 @@ const { normalizeAmbientAccounts, normalizeAccountSlots, accountSlotKey, default
 function ambientAccounts(entry, options, deps) {
   const metadata = normalizeAmbientAccounts(entry, options[`${entry.id}AmbientAccounts`]);
   let discovered;
-  try { discovered = entry.discoveredAccounts?.(deps.env || process.env, entry.limits, deps) || []; }
+  try { discovered = entry.discoveredAccounts?.(deps.env || process.env, entry.limits, deps, options) || []; }
   catch (_) {
     // An unreadable app store does not prove sign-out. Keep only public identity
     // metadata as unavailable; there is no retained credential to retry here.

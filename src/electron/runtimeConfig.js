@@ -71,6 +71,7 @@ const LIMITS_RECONFIGURE_KEYS = Object.freeze([
   'cursorManualAccountIds',
   'opencodeLocalLimitsEnabled',
   'claudeCliFallbackEnabled',
+  'orcaAccountSyncEnabled',
   'antigravityQuotaSource'
 ]);
 const SINK_STRUCTURAL_KEYS = Object.freeze(['syncUploadIntervalMs']);
@@ -152,6 +153,7 @@ function limitsConfigFromSettings(settings = {}, context = {}) {
     limitsRefreshMs: normalizeLimitsRefreshMs(settings.limitsRefreshMs),
     claudePrepaidBalanceEnabled: settings.claudePrepaidBalanceEnabled !== false,
     claudeCliFallbackEnabled: settings.claudeCliFallbackEnabled !== false,
+    orcaAccountSyncEnabled: settings.orcaAccountSyncEnabled !== false,
     antigravityQuotaSource: normalizeAntigravityQuotaSource(settings.antigravityQuotaSource),
     opencodeLocalLimitsEnabled: settings.opencodeLocalLimitsEnabled === true,
     opencodeAmbientEnabled: settings.opencodeAmbientEnabled !== false,
@@ -244,10 +246,11 @@ function classifySettingsChange(previous = {}, next = {}) {
     if (!changedAny(previous, next, keys)) continue;
     // A source preference does not change OAuth account identity. Antigravity
     // separately retires the rows excluded by the new source preference.
-    const sourcePreference = provider === 'claude' ? 'claudeCliFallbackEnabled'
-      : provider === 'antigravity' ? 'antigravityQuotaSource' : '';
-    const preserveReadings = sourcePreference
-      && !changedAny(previous, next, keys.filter((key) => key !== sourcePreference));
+    const sourcePreferences = provider === 'claude' ? ['claudeCliFallbackEnabled', 'orcaAccountSyncEnabled']
+      : provider === 'codex' || provider === 'opencode' || provider === 'copilot' ? ['orcaAccountSyncEnabled']
+        : provider === 'antigravity' ? ['antigravityQuotaSource', 'orcaAccountSyncEnabled'] : [];
+    const preserveReadings = sourcePreferences.length > 0
+      && !changedAny(previous, next, keys.filter((key) => !sourcePreferences.includes(key)));
     limitScopes.push({ provider, ...(preserveReadings ? { preserveReadings: true } : {}) });
   }
   return {

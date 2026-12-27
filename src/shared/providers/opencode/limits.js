@@ -14,6 +14,8 @@ const {
   openCodeWindowKey
 } = require('../../limits/core');
 const { hashKey } = require('../../hashKey');
+const { readOrcaAccountSnapshot } = require('../../orcaAccounts');
+const { discoverExternalOAuthForProvider } = require('../../externalOAuthSources');
 const { nowIso } = require('../../limits/providerHelpers');
 
 function openCodeWebIdentity(goWeb, zen, cookie) {
@@ -158,6 +160,36 @@ async function fetchOpenCodeLimits(options = {}, deps = {}) {
     cookies.push({ name: OPENCODE_AMBIENT_ACCOUNT_NAME, apiKey: ambientKey, oauth, ambient: true });
   }
 
+  // Sync Orca-managed OpenCode profiles (each carries its own private XDG store).
+  if (options.orcaAccountSyncEnabled !== false && deps.orcaAccountSync !== false
+    && (!deps.opencodeReadGoApiKey || deps.discoverExternalOAuthForProvider)) {
+    let orcaSnapshot = null;
+    try {
+      orcaSnapshot = await readOrcaAccountSnapshot(deps);
+    } catch (_) {}
+    let orcaEntries;
+    try {
+      orcaEntries = discoverExternalOAuthForProvider('opencode', deps, orcaSnapshot);
+    } catch (_) {
+      orcaEntries = [];
+    }
+    const knownIdentities = new Set(cookies.flatMap((entry) => [
+      entry.apiKey ? opencodeGoApi.goApiIdentity(entry.apiKey) : '',
+      entry.oauth?.identity || ''
+    ]).filter(Boolean));
+    for (const entry of orcaEntries) {
+      if (entry.identity && knownIdentities.has(entry.identity)) continue;
+      if (entry.identity) knownIdentities.add(entry.identity);
+      cookies.push({
+        name: entry.profileLabel || 'Orca',
+        apiKey: entry.apiKey || '',
+        oauth: entry.oauth || null,
+        sourceDetail: 'orca',
+        orca: true
+      });
+    }
+  }
+
   const multiAccountMode = cookies.length > 1;
   const scope = options.limitRefreshScope?.provider === 'opencode'
     ? options.limitRefreshScope
@@ -187,7 +219,7 @@ async function fetchOpenCodeLimits(options = {}, deps = {}) {
     const retired = (options.previousLimits?.providers || [])
       .filter(old => old.provider === 'opencode' && old.accountKey
         && !rows.some(row => row.accountKey === old.accountKey)
-        && (old.source === 'oauth' || isReplacedByOAuth(old)))
+        && (old.source === 'oauth' || old.sourceDetail === 'orca' || isReplacedByOAuth(old)))
       .map(old => ({ provider: 'opencode', accountKey: old.accountKey, removed: true }));
     return retired.length ? [...rows, ...retired] : readings;
   }
@@ -198,8 +230,10 @@ async function fetchOpenCodeLimits(options = {}, deps = {}) {
     // rather than by its name keeps a user who happens to name an account the
     // same string from scoping a refresh onto both.
     cookies = profileName
-      ? cookies.filter(({ name, ambient }) => !ambient && name === profileName)
-      : [];
+      ? cookies.filter(({ name, ambient, orca }) => !ambient && (!orca || scope.sourceDetail === 'orca') && name === profileName)
+      : scope.sourceDetail === 'orca'
+        ? cookies.filter(({ orca }) => Boolean(orca))
+        : [];
   }
 
   // ── Single account (0 or 1 cookie): existing merged behavior ─────────────
@@ -316,7 +350,7 @@ async function fetchOpenCodeLimits(options = {}, deps = {}) {
       accountKeyAliases: [...webIdentity.aliases, apiAlias].filter(Boolean),
       accountLabel,
       source,
-      sourceDetail: OPENCODE_COMPONENT_PROVENANCE_DETAIL,
+      sourceDetail: primary.sourceDetail || OPENCODE_COMPONENT_PROVENANCE_DETAIL,
       status,
       updatedAt,
       windows,
@@ -338,7 +372,7 @@ async function fetchOpenCodeLimits(options = {}, deps = {}) {
       fetchZen,
       nowMs,
       updatedAt,
-      { apiKey: profile.apiKey, oauth: profile.oauth, collectGoApi, deps }
+      { apiKey: profile.apiKey, oauth: profile.oauth, sourceDetail: profile.sourceDetail, collectGoApi, deps }
     ))
   );
   for (const provider of results) {
@@ -458,7 +492,7 @@ async function fetchOpenCodeProfile(name, cookie, fetchGoWeb, fetchZen, nowMs, u
       accountLabel: name,
       planLabel,
       source,
-      sourceDetail: OPENCODE_COMPONENT_PROVENANCE_DETAIL,
+      sourceDetail: api.sourceDetail || OPENCODE_COMPONENT_PROVENANCE_DETAIL,
       status,
       updatedAt,
       windows,
@@ -483,7 +517,7 @@ async function fetchOpenCodeProfile(name, cookie, fetchGoWeb, fetchZen, nowMs, u
       provider: 'opencode', accountKey,
       accountName: name, accountLabel: name, planLabel: '',
       source: keyIdentity && !cookie ? goSource : 'web',
-      sourceDetail: OPENCODE_COMPONENT_PROVENANCE_DETAIL, status: 'unavailable',
+      sourceDetail: api.sourceDetail || OPENCODE_COMPONENT_PROVENANCE_DETAIL, status: 'unavailable',
       updatedAt, windows: [], balanceUsd: null
     });
   }

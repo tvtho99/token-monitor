@@ -13,7 +13,7 @@ module.exports = /** @satisfies {import('../../limits/accounts').AccountDeclarat
   ],
   form: { kind: 'custom', fields: [] },
   fetch: 'fetchAntigravityLimits',
-  extraSettingKeys: ['antigravityQuotaSource'],
+  extraSettingKeys: ['antigravityQuotaSource', 'orcaAccountSyncEnabled'],
   fields: [
     {
       key: 'antigravityManagedAccounts',
