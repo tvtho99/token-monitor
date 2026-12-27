@@ -29,7 +29,7 @@ module.exports = /** @satisfies {import('../../limits/accounts').AccountDeclarat
       project: 'redact'
     }
   ],
-  extraSettingKeys: ['opencodeLocalLimitsEnabled'],
+  extraSettingKeys: ['opencodeLocalLimitsEnabled', 'orcaAccountSyncEnabled'],
   urlPolicy: [
     { hosts: ['opencode.ai', 'www.opencode.ai'] }
   ]

@@ -167,7 +167,9 @@ test('main projects the current Hub, locale and accounts for settings reads and 
     codexAccountsForRenderer: () => [], antigravityAccountsForRenderer: () => [],
     workbuddyAccountsForRenderer: () => [], mimoAccountsForRenderer: () => [],
     claudeAccountService: () => ({ accounts: () => [{ id }], legacyAccount: () => null, loginStatuses: () => ({ [id]: 'ok' }) }),
-    effectiveRates: {}, rateCache: null, currentWindowToggleShortcutStatus: () => ({})
+    effectiveRates: {}, rateCache: null, currentWindowToggleShortcutStatus: () => ({}),
+    isOrcaInstalled: () => false,
+    hasOpenCodeOrPiInstalled: () => false
   });
   const local = project();
   assert.equal(local.deviceIconScope, 'local');

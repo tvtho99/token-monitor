@@ -131,7 +131,7 @@ const { defaultIdentityKey, accountSlotField, normalizeAmbientAccounts } = requi
  * @property {(values: Record<string, string>, key: string) => boolean} [accountCredentialReady] Compound credential completeness check.
  * @property {boolean} [accountSlotOwner] Provider owns authentication and collector union; slots persist main-only owner records.
  * @property {boolean} [accountSlots] Requires a form, no managed/profiles fields, credentials only from declared fields, no singleton credential write-back, and an audit of module-level state.
- * @property {(env: AccountValues, limits: AccountLimits, deps: AccountValues) => DiscoveredAccount[]} [discoveredAccounts] Ephemeral main-only credentials; never projected or saved.
+ * @property {(env: AccountValues, limits: AccountLimits, deps: AccountValues, options?: AccountValues) => DiscoveredAccount[]} [discoveredAccounts] Ephemeral main-only credentials; never projected or saved.
  * @property {string} [serverAccountKey] Limits export testing whether a resolved key proves a server identity.
  * @property {boolean} [accountRefresh] Fetch honors account-scoped limitRefreshScope and returns only that row.
  * @property {AccountStatus} [status] Standard settings/env source and configured flag.

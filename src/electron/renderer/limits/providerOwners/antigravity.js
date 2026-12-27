@@ -75,18 +75,21 @@ function renderAntigravityStatus() {
   if (copyUrlButton) copyUrlButton.classList.toggle('hidden', !hasLoginUrl);
 
   if (!accountList) accountList = window.TokenMonitorLegacyAccountList.create({
-      sourceLabel: account => t(account.source === 'local-cli' ? 'settings.limits.sources.cli' : 'settings.limits.sources.oauth'),
+      sourceLabel: account => t(['orca', 'opencode', 'pi'].includes(account.source)
+        ? `settings.limits.sources.${account.source}`
+        : account.source === 'local-cli' ? 'settings.limits.sources.cli' : 'settings.limits.sources.oauth'),
       editor: { retryAvailable: () => Boolean(state.antigravityAccountError), isOpen: () => state.antigravitySignInBusy || Boolean(state.antigravityAccountError), allowBusyCancel: true, nodes: ['antigravityLoginStatus', 'antigravityLoginUrlRow', 'antigravityLoginUrlActions', 'antigravityAccountErrorMessage', 'antigravityCancelLoginButton'], cancel: () => { if (state.antigravitySignInBusy) document.getElementById('antigravityCancelLoginButton')?.click(); else { state.antigravityAccountError = ''; renderAntigravityStatus(); } } },
     document, provider: 'antigravity', label: host.providerLabel || 'Antigravity', add: startAntigravityLogin, hideAdd: isCliOnly, container: listEl, t, bridge: window.tokenMonitor,
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     enabled: (account, value) => window.tokenMonitor.antigravity.setAccountEnabled(account.id, value),
     remove: account => window.tokenMonitor.antigravity.removeAccount(account.id),
-    inlineAction: switcher?.inlineAction,
+    inlineAction: switcher?.inlineAction ? ((account, name) => ['orca', 'opencode', 'pi'].includes(account.source) ? null : switcher.inlineAction(account, name)) : undefined,
+    detailText: account => ['orca', 'opencode', 'pi'].includes(account.source) ? t(`settings.limits.sources.${account.source}`) : '',
     setTooltip: host.setDetailTooltip && ((element, entries) => host.setDetailTooltip(element, entries, { centered: true })),
     changed: result => { if (result.accounts) state.settings.antigravityManagedAccounts = result.accounts; },
     refresh: renderAntigravityStatus, busy: () => state.antigravitySignInBusy || switcher?.busy(),
     statusReading: (account, reading) => (
-      account.source !== 'local-cli' && account.source !== 'remote'
+      account.source !== 'local-cli' && !['orca', 'opencode', 'pi'].includes(account.source) && account.source !== 'remote'
         && isCliOnly()
         ? { status: 'disabled' }
         : reading
@@ -100,8 +103,9 @@ function renderAntigravityStatus() {
 function refreshReadings() {
   if (!accountList) return;
   const accounts = [...(state.settings?.antigravityManagedAccounts || [])];
+  const localReadings = host.strictLocalProviderStatuses('antigravity');
   const cli = state.settings?.antigravityQuotaSource !== 'oauth'
-    && host.strictLocalProviderStatuses('antigravity').find(row => row.source === 'cli' && row.accountKey);
+    && localReadings.find(row => row.source === 'cli' && row.accountKey);
   if (cli) {
     const index = accounts.findIndex(account => account.accountKey === cli.accountKey);
     if (index >= 0) {
@@ -114,6 +118,21 @@ function refreshReadings() {
         accountName: t('settings.sync.panel.thisDevice'), canPause: false, removable: false
       });
     }
+  }
+  const representedKeys = new Set(accounts.map(account => account.accountKey).filter(Boolean));
+  for (const row of localReadings) {
+    if (!['orca', 'opencode', 'pi'].includes(row.sourceDetail) || !row.accountKey || representedKeys.has(row.accountKey)) continue;
+    representedKeys.add(row.accountKey);
+    accounts.push({
+      id: `${row.sourceDetail}:${row.accountKey}`,
+      source: row.sourceDetail,
+      sourceName: t(`settings.limits.sources.${row.sourceDetail}`),
+      accountKey: row.accountKey,
+      accountEmail: row.accountEmail || '',
+      enabled: true,
+      canPause: false,
+      removable: false
+    });
   }
   accountList.update(accounts, host.localProviderStatuses('antigravity'));
 }

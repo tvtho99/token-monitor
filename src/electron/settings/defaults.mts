@@ -234,6 +234,7 @@ export function createDefaultSettings({ env, platform, getDefaultDeviceId }: Def
     limitsHistoryWindows: {},
     claudePrepaidBalanceEnabled: parseBoolean(env.TOKEN_MONITOR_CLAUDE_PREPAID_BALANCE, true),
     claudeCliFallbackEnabled: true,
+    orcaAccountSyncEnabled: parseBoolean(env.TOKEN_MONITOR_ORCA_ACCOUNT_SYNC, true),
     antigravityQuotaSource: 'cli',
     // The key OpenCode stores for itself needs no setup, so tracking it is the
     // default. This turns that off for a machine that is signed in to an account

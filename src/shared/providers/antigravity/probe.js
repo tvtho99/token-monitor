@@ -1042,6 +1042,7 @@ module.exports = {
   _collapsePools: collapsePools,
   _poolForModel: poolForModel,
   _quotaSummaryWindows: quotaSummaryWindows,
+  _quotaGroupName: quotaGroupName,
   _quotaBucketKind: quotaBucketKind,
   _endpointCandidates: endpointCandidates
 };

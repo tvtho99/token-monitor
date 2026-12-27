@@ -35,6 +35,8 @@ const { createRepositoryStars } = require('./repositoryStars');
 const { clearBackgroundImage, getBackgroundImage, importBackgroundImage } = require('./backgroundImage');
 const { createClientSourceIpcHandlers } = require('./clientSourceIpc');
 const { detectWslClientsAsync } = require('../shared/wslUsage');
+const { isOrcaInstalled } = require('../shared/orcaAccounts');
+const { hasOpenCodeOrPiInstalled } = require('../shared/externalOAuthSources');
 const { createClaudeWebFetch } = require('./providers/claude/webFetch');
 const { createMimoExchangeFetch } = require('./providers/mimo/exchangeFetch');
 
@@ -1990,6 +1992,7 @@ function readSettings() {
     Object.assign(merged, view.preferences);
     homeLimitDisplayModePending = view.homeLimitDisplayModePending;
     merged.claudeCliFallbackEnabled = parseBoolean(merged.claudeCliFallbackEnabled, true);
+    merged.orcaAccountSyncEnabled = parseBoolean(merged.orcaAccountSyncEnabled, true);
     merged.antigravityQuotaSource = normalizeAntigravityQuotaSource(saved.antigravityQuotaSource);
     delete merged.antigravityLocalLimitsEnabled;
     merged.codexResetForecastEnabled = parseBoolean(merged.codexResetForecastEnabled, false);
@@ -4662,7 +4665,8 @@ function settingsForRenderer() {
     claudeWebLoginStatuses: claude.loginStatuses(),
     effectiveRates,
     rateCache,
-    windowToggleShortcutStatus: currentWindowToggleShortcutStatus()
+    windowToggleShortcutStatus: currentWindowToggleShortcutStatus(),
+    orcaAppInstalled: isOrcaInstalled() || hasOpenCodeOrPiInstalled()
   }, process.env);
 }
 
@@ -8011,6 +8015,7 @@ app.whenReady().then(() => {
       limitsHistoryOpenMode: normalizeHistoryOpenMode(patch.limitsHistoryOpenMode ?? settings.limitsHistoryOpenMode),
       claudePrepaidBalanceEnabled: parseBoolean(patch.claudePrepaidBalanceEnabled ?? settings.claudePrepaidBalanceEnabled, true),
       claudeCliFallbackEnabled: parseBoolean(patch.claudeCliFallbackEnabled ?? settings.claudeCliFallbackEnabled, true),
+      orcaAccountSyncEnabled: parseBoolean(patch.orcaAccountSyncEnabled ?? settings.orcaAccountSyncEnabled, true),
       antigravityQuotaSource: normalizeAntigravityQuotaSource(patch.antigravityQuotaSource ?? settings.antigravityQuotaSource),
       codexResetForecastEnabled: parseBoolean(patch.codexResetForecastEnabled ?? settings.codexResetForecastEnabled, false),
       workbuddyQuotaTotalEnabled: parseBoolean(patch.workbuddyQuotaTotalEnabled ?? settings.workbuddyQuotaTotalEnabled, false),

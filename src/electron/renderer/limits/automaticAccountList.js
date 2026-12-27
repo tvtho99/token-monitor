@@ -87,6 +87,7 @@
           // Name the lane the quota came through; `managed` only says Token
           // Monitor holds the login, so it falls through to the source itself.
           if (row.sourceDetail === 'unknown') return '';
+          if (['orca', 'opencode', 'pi'].includes(row.sourceDetail)) return options.t(`settings.limits.sources.${row.sourceDetail}`);
           const source = row.sourceDetail === 'app'
             ? options.sources.find(source => source.kind === 'desktop')
             : options.sources.find(source => source.id === row.sourceDetail)

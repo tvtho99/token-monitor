@@ -10,6 +10,7 @@ const {
   errorWithStatus
 } = require('../../limits/providerHelpers');
 const { hashKey } = require('../../hashKey');
+const { discoverExternalOAuthForProvider } = require('../../externalOAuthSources');
 
 const COPILOT_DEFAULT_HOST = 'github.com';
 const COPILOT_USER_AGENT = 'GitHubCopilotChat/0.26.7';
@@ -304,6 +305,36 @@ async function fetchCopilotUsage(token, deps = {}) {
   return usage;
 }
 
+function discoverAccountSlots(deps = {}, options = {}) {
+  if (options?.orcaAccountSyncEnabled === false || deps?.orcaAccountSync === false || deps?.probe === true) return [];
+  let entries;
+  try {
+    entries = discoverExternalOAuthForProvider('copilot', deps);
+  } catch (_) {
+    return [];
+  }
+  const seen = new Set();
+  const discovered = [];
+  for (const entry of entries) {
+    const token = cleanSecret(entry.token);
+    if (!token) continue;
+    const host = normalizedEnterpriseHost(entry.enterpriseHost);
+    const key = copilotAccountKey(token, host);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const sourceName = entry.sourceDetail === 'pi' ? 'Pi' : entry.sourceDetail === 'orca' ? 'Orca' : 'OpenCode';
+    discovered.push({
+      values: {
+        copilotApiToken: token,
+        copilotEnterpriseHost: host === COPILOT_DEFAULT_HOST ? '' : host
+      },
+      sourceName,
+      accountKey: key,
+      fetchDeps: { copilotSourceDetail: entry.sourceDetail }
+    });
+  }
+  return discovered;
+}
 function providerStatusFromError(error) {
   const status = error && error.status;
   if (['disabled', 'notConfigured', 'unauthorized', 'rateLimited', 'sourceRateLimited', 'unavailable', 'error'].includes(status)) {
@@ -449,7 +480,7 @@ async function fetchCopilotAccountLimits(options = {}, deps = {}) {
       accountEmail: '',
       updatedAt,
       source: 'api',
-      sourceDetail: deps.accountSlotSaved ? 'managed' : options.sourceDetail
+      sourceDetail: deps.copilotSourceDetail || (deps.accountSlotSaved ? 'managed' : options.sourceDetail)
     });
   } catch (error) {
     if (deps.signal?.aborted) throw deps.signal.reason;
@@ -460,7 +491,7 @@ async function fetchCopilotAccountLimits(options = {}, deps = {}) {
       accountKey: options.accountKey || remembered?.accountKey || (deps.accountSlotSaved ? '' : copilotAccountKey(token, enterpriseHost)),
       accountName: options.accountName || remembered?.accountName || '',
       source: 'api',
-      sourceDetail: deps.accountSlotSaved ? 'managed' : options.sourceDetail,
+      sourceDetail: deps.copilotSourceDetail || (deps.accountSlotSaved ? 'managed' : options.sourceDetail),
       status: providerStatusFromError(error),
       updatedAt,
       windows: []
@@ -475,6 +506,7 @@ module.exports = {
   copilotAccountKey,
   copilotProfiles,
   configuredCopilotAccounts,
+  discoverAccountSlots,
   fetchCopilotAccountLimits,
   fetchGitHubIdentity,
   normalizedEnterpriseHost,

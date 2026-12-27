@@ -13,6 +13,8 @@ module.exports = /** @satisfies {import('../../limits/accounts').AccountDeclarat
     { id: 'oauth', kind: 'oauth', relation: 'single', products: ['copilot'], labelKey: 'settings.limits.sources.oauth', descriptionKey: 'settings.limits.sources.oauthDescription' }
   ],
   accountRefresh: true,
+  discoveredAccounts: (_env, limits, deps, options) => limits.discoverAccountSlots(deps, options),
+  extraSettingKeys: ['orcaAccountSyncEnabled'],
   accountStatus: ({ settings, env, limits }) => {
     const stored = Object.keys(limits.copilotProfiles(settings, env)).length > 0;
     const environment = Boolean(limits.copilotToken(env));

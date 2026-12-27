@@ -70,9 +70,15 @@
     return String(provider?.status || fallback).trim();
   }
 
+  const EXTERNAL_SOURCE_LABELS = { orca: 'Orca', opencode: 'OpenCode', pi: 'Pi' };
+
   function limitProviderSourceLabel(providerOrId, sourceFallback = '') {
     const source = sourceId(providerOrId, sourceFallback);
-    return policies[providerId(providerOrId)]?.sourceLabel?.(source, sourceDetailId(providerOrId)) || SOURCE_LABELS[source] || '';
+    const detail = sourceDetailId(providerOrId);
+    return policies[providerId(providerOrId)]?.sourceLabel?.(source, detail)
+      || EXTERNAL_SOURCE_LABELS[detail]
+      || SOURCE_LABELS[source]
+      || '';
   }
 
   function limitProviderCapabilityTags(providerOrId) {

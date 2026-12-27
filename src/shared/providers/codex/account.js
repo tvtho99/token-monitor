@@ -20,6 +20,7 @@ module.exports = /** @satisfies {import('../../limits/accounts').AccountDeclarat
       initial: []
     }
   ],
+  extraSettingKeys: ['orcaAccountSyncEnabled'],
   urlPolicy: [
     { hosts: ['codex-resets.com'], exactPaths: ['', '/'] }
   ]

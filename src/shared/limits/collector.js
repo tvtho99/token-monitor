@@ -92,6 +92,8 @@ const { deepseekToken, fetchDeepSeekLimits, selectFundedRow } = require('../prov
 const { fetchCursorLimits } = require('../providers/cursor/limits');
 const clineLimits = require('../providers/cline/limits');
 const { fetchClineLimits } = clineLimits;
+const { discoverOrcaClaudeProfiles, discoverOrcaCodexProfiles } = require('../orcaAccounts');
+const { discoverExternalOAuthForProvider } = require('../externalOAuthSources');
 
 const DEFAULT_PROVIDER_PHYSICAL_BOUND_MS = 120_000;
 const PROVIDER_CLEANUP_GRACE_MS = 5_000;
@@ -143,11 +145,27 @@ function providerPhysicalBoundMs(provider, options = {}, deps = {}) {
     : DEFAULT_PROVIDER_PHYSICAL_BOUND_MS;
   let jobs = 1;
   if (provider === 'claude') {
+    let orcaCount = 0;
+    if (options.orcaAccountSyncEnabled !== false && deps.orcaAccountSync !== false
+      && (!deps.claudeCredentialPath || deps.discoverOrcaClaudeProfiles || deps.discoverExternalOAuthForProvider)) {
+      try {
+        orcaCount = (deps.discoverOrcaClaudeProfiles || discoverOrcaClaudeProfiles)(deps).length
+          + discoverExternalOAuthForProvider('claude', deps).length;
+      } catch (_) {}
+    }
     jobs = claudeLimits.normalizeClaudeManagedAccounts(mergedOwnerAccounts(options, 'claude', options.claudeManagedAccounts || [])).filter((account) => account.enabled).length
-      + (claudeWebCookie(deps.env || process.env, options) ? 1 : 0) + 1;
+      + (claudeWebCookie(deps.env || process.env, options) ? 1 : 0) + orcaCount + 1;
   }
   if (provider === 'codex') {
     const managed = normalizeCodexManagedAccounts(options.codexManagedAccounts || deps.codexManagedAccounts);
+    let orcaCount = 0;
+    if (options.orcaAccountSyncEnabled !== false && deps.orcaAccountSync !== false
+      && (!(deps.codexAuthPath || deps.readCodexUsage || deps.readCodexRpc) || deps.discoverOrcaCodexProfiles || deps.discoverExternalOAuthForProvider)) {
+      try {
+        orcaCount = (deps.discoverOrcaCodexProfiles || discoverOrcaCodexProfiles)(deps).length
+          + discoverExternalOAuthForProvider('codex', deps).length;
+      } catch (_) {}
+    }
     jobs = options.limitRefreshScope?.provider === 'codex' && [
       'accountKey',
       'accountId',
@@ -160,7 +178,7 @@ function providerPhysicalBoundMs(provider, options = {}, deps = {}) {
       'accountLabel'
     ].some((key) => String(options.limitRefreshScope[key] || '').trim())
       ? 1
-      : Math.max(1, managed.length + 1);
+      : Math.max(1, managed.length + orcaCount + 1);
   }
   const entry = limitProviderEntry(provider);
   if (entry?.accountSlots && provider !== 'claude') jobs = accountSlotJobs(entry, options, deps);
