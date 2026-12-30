@@ -34,12 +34,13 @@ const fakeAccounts = Array.from({ length: 9 }, (_, index) => {
 });
 
 let activeId = fakeAccounts[0].id;
-let orcaAvailable = true;
+let orcaMode = 'running';
 const commands = [];
 
 function runAgySwitcher(_event, command, input) {
   commands.push({ command, input });
-  if (!orcaAvailable) return { ok: false, code: 'orcaUnavailable' };
+  if (orcaMode === 'notInstalled') return { ok: false, code: 'orcaNotInstalled' };
+  if (orcaMode === 'stopped') return { ok: false, code: 'orcaUnavailable' };
   const status = () => {
     const active = fakeAccounts.find(account => account.id === activeId);
     return {
@@ -176,14 +177,19 @@ async function smoke() {
   assert.equal(activeId, fakeAccounts[1].id);
 
   // Verify Orca-unavailable state shows user-facing error and disables switching.
-  orcaAvailable = false;
+  orcaMode = 'stopped';
   await click(button('refresh'));
   await waitFor(find('#agySwitcherPanel') + '.textContent.includes("Orca is not running")', 'Orca unavailable message');
   assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 0);
 
+  // Verify Orca-not-installed state hides the panel with no error text.
+  orcaMode = 'notInstalled';
+  await click(button('refresh'));
+  await waitFor(find('#agySwitcherPanel') + '.hidden === true', 'AGY panel hidden when Orca not installed');
+
   assert.deepEqual(errors, [], 'unexpected renderer console errors');
   win.destroy();
-  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, no saved-session controls, process confirmation, Orca unavailable)');
+  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, no saved-session controls, process confirmation, Orca unavailable, Orca not installed)');
 }
 
 const deadline = setTimeout(() => {

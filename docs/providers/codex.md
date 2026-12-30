@@ -141,6 +141,8 @@ Switching the system account rewrites the live auth material for the selected wo
 
 After a successful `~/.codex` switch (inside the same process-wide switch guard), Token Monitor also updates the Orca Codex selection via `orca account select --agent codex --account <uuid|system> --json` when Orca is installed and `orcaAccountSyncEnabled` is enabled. Matching uses Codex email plus workspace; an unmatched account selects `system`, and ambiguous matches select nothing. Running Codex processes are not closed. If Orca cannot be updated or confirmed, the `~/.codex` switch is kept (no rollback) and the initiating surface reports a partial warning.
 
+For local Codex accounts that exist only in Orca, clicking **Switch** sends an opaque key to main and runs only `orca account select --agent codex --account <uuid> --json`. Token Monitor does not copy Orca credentials into `~/.codex` (to avoid competing refresh-token rotations), so the system Codex login remains unchanged.
+
 ## Reset forecast
 
 The optional reset forecast is display enrichment from `codex-resets.com`, not quota authority. Its `active_watch.level: strong` signal can be valid with a null chance percentage; the expiry remains the validity boundary. It has independent success/error cache durations and bounded fetch time. A forecast failure must not alter the provider's real windows.

@@ -97,4 +97,73 @@ async function syncCodexSelectionToOrca(activeAccount, deps = {}) {
   return { status: 'partial', code: 'orcaVerifyFailed' };
 }
 
-module.exports = { syncCodexSelectionToOrca };
+async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
+  const key = String(targetAccountKey || '').trim();
+  if (!key) return { ok: false, code: 'invalid', error: 'Invalid Orca Codex account key.' };
+  const isEnabled = deps.isEnabled || (() => true);
+  if (!isEnabled()) return { ok: false, code: 'orcaUnavailable', error: 'Orca account sync is disabled.' };
+  const installed = deps.isInstalled || isOrcaInstalled;
+  if (!installed()) return { ok: false, code: 'orcaNotInstalled', error: 'Orca is not installed.' };
+
+  const readSnapshot = deps.readSnapshot || (opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }));
+  const clearCache = deps.clearCache || clearOrcaSnapshotCache;
+  const select = deps.selectAccount || selectOrcaAccount;
+  const onSnapshot = typeof deps.onSnapshot === 'function' ? deps.onSnapshot : () => {};
+
+  let snapshot;
+  try {
+    snapshot = await readSnapshot({ orcaSnapshotBypassCache: true });
+  } catch {
+    snapshot = null;
+  }
+  const accounts = Array.isArray(snapshot?.codex?.accounts) ? snapshot.codex.accounts : null;
+  if (!accounts) {
+    return { ok: false, code: 'orcaUnavailable', error: 'Orca is not running.' };
+  }
+
+  const matches = accounts.filter(entry => {
+    if (!entry || typeof entry !== 'object') return false;
+    const entryEmail = String(entry.email || '').trim().toLowerCase();
+    const entryWorkspace = String(entry.providerAccountId || entry.workspaceAccountId || '').trim().toLowerCase();
+    if (!entryEmail && !entryWorkspace) return false;
+    return codexAccountKey(entryEmail, entryWorkspace) === key;
+  });
+
+  if (matches.length !== 1) {
+    const code = matches.length > 1 ? 'orcaAmbiguous' : 'notFound';
+    return { ok: false, code, error: matches.length > 1 ? 'Multiple matching Codex accounts found in Orca.' : 'Orca Codex account not found.' };
+  }
+
+  const rawId = typeof matches[0].id === 'string' ? matches[0].id.trim().toLowerCase() : '';
+  if (!UUID.test(rawId)) return { ok: false, code: 'orcaSwitchFailed', error: 'Orca returned an invalid account id.' };
+
+  let selectResult;
+  try {
+    selectResult = await select({ agent: 'codex', account: rawId });
+  } catch {
+    selectResult = { ok: false, code: 'orcaSwitchFailed', timedOut: false };
+  }
+  clearCache();
+
+  let after;
+  try {
+    after = await readSnapshot({ orcaSnapshotBypassCache: true });
+  } catch {
+    after = null;
+  }
+  onSnapshot(after);
+
+  if (!after) {
+    const code = selectResult?.timedOut ? 'orcaTimeout' : 'orcaUnavailable';
+    return { ok: false, code, error: 'Orca could not confirm the selected account.' };
+  }
+  const actual = hostCodexSelection(after);
+  const confirmed = actual === rawId;
+  if ((selectResult?.ok === true || selectResult?.timedOut) && confirmed) {
+    return { ok: true, activeAccountId: 'orca-codex:' + key, activeAccountKey: key };
+  }
+  const code = selectResult?.timedOut ? 'orcaTimeout' : (selectResult?.ok === true ? 'orcaVerifyFailed' : (selectResult?.code || 'orcaSwitchFailed'));
+  return { ok: false, code, error: 'Orca could not switch the Codex account.' };
+}
+
+module.exports = { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount };

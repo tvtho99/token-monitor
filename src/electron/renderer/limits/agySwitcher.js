@@ -79,7 +79,7 @@
     };
 
     function render() {
-      if (!isVisible()) return;
+      if (!isVisible() && !container.hidden) return;
       title.textContent = tr('title');
       refreshButton.textContent = t('settings.common.refresh');
       refreshButton.disabled = Boolean(pending);
@@ -148,9 +148,16 @@
       onChange();
       const result = await request('status', {});
       if (result.ok) {
+        container.hidden = false;
         errorKey = '';
         state = result;
+      } else if (result.code === 'orcaNotInstalled') {
+        container.hidden = true;
+        state = null;
+        errorKey = '';
+        noticeKey = '';
       } else {
+        container.hidden = false;
         state = null;
         errorKey = errors.has(result.code) ? result.code : 'unexpected';
       }

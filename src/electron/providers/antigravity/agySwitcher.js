@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { accountKey } = require('../../../shared/providers/antigravity/oauth');
-const { clearOrcaSnapshotCache, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
+const { clearOrcaSnapshotCache, isOrcaInstalled, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORCA_ID_PREFIX = 'orca-';
@@ -94,7 +94,8 @@ function createAgySwitcher({
   onLiveAccount = () => {},
   readOrcaAccounts = () => Promise.resolve(null),
   selectOrcaAccount = selectOrcaAccountWithCli,
-  clearOrcaCache = clearOrcaSnapshotCache
+  clearOrcaCache = clearOrcaSnapshotCache,
+  isInstalled = isOrcaInstalled
 }) {
   let busy = false;
   let confirmation;
@@ -274,6 +275,10 @@ function createAgySwitcher({
 
     busy = true;
     try {
+      if (!isInstalled()) {
+        onLiveAccount(null);
+        return failure('orcaNotInstalled');
+      }
       if (command === 'switch') {
         return await handleOrcaSwitch(event, surface, orcaId, orcaUuid, approvedBlockers);
       }
@@ -296,6 +301,10 @@ function createAgySwitcher({
 
   run.readLiveAccount = () => {
     if (platform !== 'win32' || busy) return;
+    if (!isInstalled()) {
+      onLiveAccount(null);
+      return;
+    }
     return backgroundRead ||= (async () => {
       try {
         const orca = await readOrca(false);

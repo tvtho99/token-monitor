@@ -107,6 +107,9 @@
     if (result?.ok === true) {
       accounts = dockRecords(result.accounts);
       notice = kind === 'switch' ? tr('switched') : '';
+    } else if (result?.code === 'orcaNotInstalled') {
+      accounts = [];
+      notice = '';
     } else if (result?.code !== 'cancelled') {
       if (result?.code === 'orcaUnavailable') accounts = [];
       notice = errorMessage(result);

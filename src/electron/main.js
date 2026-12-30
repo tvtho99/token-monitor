@@ -688,7 +688,7 @@ function setAntigravityManagedAccountEnabled(...args) { return antigravityAccoun
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
 const { createOrcaActiveAccountsOwner } = require('./providers/orcaActiveAccounts');
-const { syncCodexSelectionToOrca } = require('./providers/codex/orcaSync');
+const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
 function matchedOrcaActiveKeysForLocal(stats = latestStats) {
   if (typeof orcaActiveAccountsOwner === 'undefined') return { codex: null, claude: null, antigravity: null };
@@ -1115,20 +1115,14 @@ function pushCodexActiveAccountToRenderer(account) {
 // Every surface reaches the same credential-swap lane. The renderer-level
 // locks keep each button tidy; this process-wide guard prevents two windows or
 // the tray from writing the live auth file at the same time.
+let codexSwitchLaneBusy = false;
 async function switchCodexSystemAccount(id) {
-  let orcaPartialWarning = '';
-  const switchResult = await codexAccountService().switchSystemAccount(id, async result => {
-    if (result?.ok) {
-      // Publish the optimistic selection from the shared lane so the App,
-      // Edge Dock and tray agree immediately regardless of which one initiated
-      // the switch. Quota data catches up through one targeted refresh below.
-      codexPresentationActiveAccountId = result.activeAccountId || id;
-      codexPresentationPendingAccountId = codexPresentationActiveAccountId;
-      codexPresentationPendingSince = Date.now();
-      pushCodexActiveAccountToRenderer(result.activeAccount);
-      pushSettingsToRenderer();
-      if (latestStats) refreshLimitStatsPresentation();
-      const orcaSync = await syncCodexSelectionToOrca(result.activeAccount, {
+  if (typeof id === 'string' && id.startsWith('orca-codex:')) {
+    if (codexSwitchLaneBusy) return { ok: false, error: 'A Codex account switch is already in progress.' };
+    codexSwitchLaneBusy = true;
+    try {
+      const targetKey = id.slice('orca-codex:'.length);
+      const result = await switchOrcaOnlyCodexAccount(targetKey, {
         isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
         readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
         clearCache: clearOrcaSnapshotCache,
@@ -1136,25 +1130,64 @@ async function switchCodexSystemAccount(id) {
           if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
         }
       });
-      if (orcaSync.status === 'partial') {
-        orcaPartialWarning = orcaSync.code || 'default';
+      if (result?.ok) {
+        codexPresentationActiveAccountId = id;
+        codexPresentationPendingAccountId = id;
+        codexPresentationPendingSince = Date.now();
+        pushCodexActiveAccountToRenderer({ id, email: '', accountKey: targetKey, accountLabel: '' });
+        if (latestStats) refreshLimitStatsPresentation();
+        setImmediate(repaintDockSurfaces);
       }
-      void refreshCodexManagedAccountLimits(id, 'system-account-switch')
-        .then((refreshResult) => {
-          if (!refreshResult?.ok) {
-            console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
-          }
-          if (latestStats) refreshLimitStatsPresentation();
-        })
-        .catch((error) => {
-          console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
-        });
+      return result;
+    } finally {
+      codexSwitchLaneBusy = false;
     }
-  });
-  if (switchResult?.ok && orcaPartialWarning) {
-    return { ...switchResult, partial: true, orcaWarning: orcaPartialWarning };
   }
-  return switchResult;
+  if (codexSwitchLaneBusy) return { ok: false, error: 'A Codex account switch is already in progress.' };
+  codexSwitchLaneBusy = true;
+  let orcaPartialWarning = '';
+  try {
+    const switchResult = await codexAccountService().switchSystemAccount(id, async result => {
+      if (result?.ok) {
+        // Publish the optimistic selection from the shared lane so the App,
+        // Edge Dock and tray agree immediately regardless of which one initiated
+        // the switch. Quota data catches up through one targeted refresh below.
+        codexPresentationActiveAccountId = result.activeAccountId || id;
+        codexPresentationPendingAccountId = codexPresentationActiveAccountId;
+        codexPresentationPendingSince = Date.now();
+        pushCodexActiveAccountToRenderer(result.activeAccount);
+        pushSettingsToRenderer();
+        if (latestStats) refreshLimitStatsPresentation();
+        const orcaSync = await syncCodexSelectionToOrca(result.activeAccount, {
+          isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+          readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+          clearCache: clearOrcaSnapshotCache,
+          onSnapshot: snapshot => {
+            if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
+          }
+        });
+        if (orcaSync.status === 'partial') {
+          orcaPartialWarning = orcaSync.code || 'default';
+        }
+        void refreshCodexManagedAccountLimits(id, 'system-account-switch')
+          .then((refreshResult) => {
+            if (!refreshResult?.ok) {
+              console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
+            }
+            if (latestStats) refreshLimitStatsPresentation();
+          })
+          .catch((error) => {
+            console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
+          });
+      }
+    });
+    if (switchResult?.ok && orcaPartialWarning) {
+      return { ...switchResult, partial: true, orcaWarning: orcaPartialWarning };
+    }
+    return switchResult;
+  } finally {
+    codexSwitchLaneBusy = false;
+  }
 }
 
 // The Edge Dock uses the same shared switch lane as the App and tray. That lane
@@ -4930,7 +4963,9 @@ function notchDataFor(visibleStats, cells, buildCells) {
   }
   const codexManagedAccounts = codexAccountsForRenderer();
   const activeCodexAccountId = codexPresentationPendingAccountId || codexPresentationActiveAccountId;
-  const matchedOrcaKeys = matchedOrcaActiveKeysForLocal(visibleStats);
+  const matchedOrcaKeys = typeof matchedOrcaActiveKeysForLocal === 'function'
+    ? matchedOrcaActiveKeysForLocal(visibleStats)
+    : { codex: null, claude: null, antigravity: null };
   const notchCodexKey = (codexPresentationPendingAccountId
     ? codexManagedAccounts.find((account) => account.id === codexPresentationPendingAccountId)?.accountKey
     : null)
@@ -5423,7 +5458,7 @@ function createDockProjection(visibleStats) {
     codexSwitchPending: Boolean(codexPresentationPendingAccountId),
     activeCodexAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).codex) || undefined,
     activeClaudeAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).claude) || undefined,
-    activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' ? activeAgyAccount : undefined,
+    activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' && activeAgyAccount ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
     limitProviderOrder: settings?.limitProviderOrder,
