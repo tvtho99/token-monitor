@@ -83,7 +83,7 @@
   }
 
   function errorMessage(result) {
-    const code = result?.code === 'switchFailed' ? (result.rolledBack ? 'restored' : 'recoveryFailed') : result?.code;
+    const code = result?.code;
     const message = code ? tr(code) : '';
     return !message || message === 'settings.agy.' + code ? tr('unexpected') : message;
   }
@@ -102,18 +102,13 @@
     let result;
     try { result = await run(); } catch { /* Render the standard error without exposing IPC details. */ }
     if (operation !== revision) return;
-    if (kind === 'switch' && ['metadataAfterSwitch', 'switchFailed'].includes(result?.code)) {
-      let live;
-      try { live = await readStatus(); } catch { /* The original switch error remains visible. */ }
-      if (operation !== revision) return;
-      accounts = live?.ok === true ? dockRecords(live.accounts) : [];
-    }
     pending = '';
     pendingAccountId = '';
     if (result?.ok === true) {
       accounts = dockRecords(result.accounts);
       notice = kind === 'switch' ? tr('switched') : '';
     } else if (result?.code !== 'cancelled') {
+      if (result?.code === 'orcaUnavailable') accounts = [];
       notice = errorMessage(result);
       if (kind === 'switch') errorAccountId = accountId;
     }
@@ -144,8 +139,7 @@
 
   function renderAccountTitle(record, title, label) {
     const account = matchAccount(record);
-    if (!account || !title) return null;
-    if (!account.id) return [title, el('span', 'edge-dock-agy-not-saved', tr('notSaved'))];
+    if (!account || !title || !account.id) return null;
     const id = 'edgeDockAgyAccount-' + account.id;
     if (account.active) {
       const active = el('span', 'edge-dock-agy-control limit-account-active-zone');

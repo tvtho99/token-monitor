@@ -6,18 +6,13 @@ const path = require('node:path');
 const { accountKey } = require('../../../shared/providers/antigravity/oauth');
 const { findOrcaCliBinary, clearOrcaSnapshotCache } = require('../../../shared/orcaAccounts');
 
-const ID = /^(?!__backup__$)[a-z0-9_-]{1,64}$/;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORCA_ID_PREFIX = 'orca-';
-const COMMANDS = new Set(['status', 'capture', 'rename', 'remove', 'setQuota', 'switch']);
-const NATIVE_ERRORS = new Set([
-  'invalid', 'io', 'credential', 'notFound', 'badCredential', 'duplicate', 'ownershipRequired', 'full',
-  'oauthRequired', 'legacyRunning', 'blocked', 'processesChanged', 'processScanFailed', 'pendingBackup',
-  'switchFailed', 'metadataAfterSwitch', 'invalidReset'
-]);
+const COMMANDS = new Set(['status', 'switch']);
+const GUARD_ERRORS = new Set(['invalid', 'io', 'legacyRunning', 'blocked', 'processesChanged', 'processScanFailed']);
 const ORCA_ERRORS = new Set(['orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout', 'orcaVerifyFailed']);
 const CONFIRMATION_LIFETIME_MS = 60_000;
-const MAX_REQUEST_BYTES = 128 * 1024;
+const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_REPLY_BYTES = 64 * 1024;
 const ORCA_SELECT_TIMEOUT_MS = 15_000;
 const ORCA_SELECT_MAX_BUFFER_BYTES = 1024 * 1024;
@@ -34,19 +29,6 @@ function parseOrcaUuid(id) {
   if (typeof id !== 'string' || !id.startsWith(ORCA_ID_PREFIX)) return null;
   const uuid = id.slice(ORCA_ID_PREFIX.length);
   return UUID.test(uuid) ? uuid.toLowerCase() : null;
-}
-
-function accountForRenderer(account, source) {
-  const email = normalizedEmail(account?.email);
-  return {
-    id: boundedText(account?.id, 64),
-    email,
-    label: boundedText(account?.label, 127) || email,
-    plan: ['pro', 'ultra'].includes(account?.plan) ? account.plan : null,
-    resetAt: boundedText(account?.resetAt, 31) || null,
-    lastUsedAt: boundedText(account?.lastUsedAt, 31) || null,
-    source: source || (account?.source === 'orca' ? 'orca' : 'saved')
-  };
 }
 
 function parseOrcaAntigravity(raw) {
@@ -78,27 +60,8 @@ function parseOrcaAntigravity(raw) {
   return { accounts, activeAccountId, activeEmail };
 }
 
-function mergeAccounts(savedAccounts, orca) {
-  const byEmail = new Map();
-  for (const account of savedAccounts) {
-    const normalized = accountForRenderer(account, 'saved');
-    if (normalized.email) byEmail.set(normalized.email, normalized);
-  }
-  if (orca) {
-    for (const entry of orca.accounts) {
-      const existing = byEmail.get(entry.email);
-      byEmail.set(entry.email, {
-        id: entry.id,
-        email: entry.email,
-        label: existing?.label || entry.email,
-        plan: existing?.plan ?? null,
-        resetAt: existing?.resetAt ?? null,
-        lastUsedAt: existing?.lastUsedAt ?? null,
-        source: 'orca'
-      });
-    }
-  }
-  return [...byEmail.values()];
+function orcaAccountsForRenderer(orca) {
+  return orca.accounts.map(({ id, email }) => ({ id, email, label: email, source: 'orca' }));
 }
 
 function isOrcaActiveTarget(after, uuid, targetEmail) {
@@ -151,8 +114,7 @@ function selectOrcaAccountWithCli(uuid) {
 function createAgySwitcher({
   platform = process.platform,
   allowSender,
-  storePath,
-  oauthAccounts,
+  oauthAccounts = () => [],
   runHelper,
   confirmDockSwitch,
   dockAccountLabel = account => account.accountEmail,
@@ -190,55 +152,27 @@ function createAgySwitcher({
     }
   }
 
-  function projectDockResponse(mergedAccounts, linked, liveEmail) {
-    const byEmail = new Map(mergedAccounts.map(account => [account.email, account]));
+  function projectDockResponse(orca, linked, liveEmail) {
     const peers = [...linked.values()];
-    const rows = [...linked].map(([email, account], index) => {
-      const canonicalKey = accountKey(email);
-      const match = byEmail.get(email) || null;
-      const id = match && ID.test(match.id) ? match.id : null;
+    const rows = orca.accounts.map((entry, index) => {
+      const canonicalKey = accountKey(entry.email);
+      const matched = linked.get(entry.email);
       return {
-        accountKey: account.accountKey || canonicalKey,
-        ...(account.accountKey && account.accountKey !== canonicalKey ? { accountKeyAliases: [canonicalKey] } : {}),
-        accountDisplayName: dockAccountLabel(account, peers, index),
-        id,
-        ...(match?.source ? { source: match.source } : {}),
-        active: id !== null && email === liveEmail
+        accountKey: matched?.accountKey || canonicalKey,
+        ...(matched?.accountKey && matched.accountKey !== canonicalKey ? { accountKeyAliases: [canonicalKey] } : {}),
+        accountDisplayName: dockAccountLabel(matched || { accountEmail: entry.email, accountName: '' }, peers, index),
+        id: entry.id,
+        source: 'orca',
+        active: entry.email === liveEmail
       };
     });
-    for (const account of mergedAccounts) {
-      if (account.source !== 'orca' || linked.has(account.email)) continue;
-      rows.push({
-        accountKey: accountKey(account.email),
-        accountDisplayName: dockAccountLabel({ accountEmail: account.email, accountName: '' }, peers, rows.length),
-        id: account.id,
-        source: 'orca',
-        active: account.email === liveEmail
-      });
-    }
     return { ok: true, accounts: rows };
   }
 
-  function formatStatusResponse(mergedAccounts, liveEmail, linked, event, surface) {
-    if (surface !== 'dock') return { ok: true, accounts: mergedAccounts, liveEmail };
+  function formatStatusResponse(orca, liveEmail, linked, event, surface) {
+    if (surface !== 'dock') return { ok: true, accounts: orcaAccountsForRenderer(orca), liveEmail };
     if (!allowSender(event, surface)) return { ok: true, accounts: [] };
-    return projectDockResponse(mergedAccounts, linked, liveEmail);
-  }
-
-  async function runAndObserve(request, { publish = true } = {}) {
-    let result;
-    try {
-      result = await runHelper(request);
-    } catch (error) {
-      if (request.command === 'status' || request.command === 'switch') onLiveAccount(null);
-      throw error;
-    }
-    if (result?.ok === true && Array.isArray(result.accounts) && result.accounts.length <= 32) {
-      if (publish) publishLiveEmail(result.liveEmail);
-    } else if (request.command === 'status' || ['metadataAfterSwitch', 'switchFailed'].includes(result?.code)) {
-      onLiveAccount(null);
-    }
-    return result;
+    return projectDockResponse(orca, linked, liveEmail);
   }
 
   function recordConfirmation(event, surface, id, blockers) {
@@ -280,7 +214,7 @@ function createAgySwitcher({
         if (!allowSender(event, surface, false)) return failure('forbidden');
       }
       if (guardResult?.ok !== true) {
-        if (guardResult?.ok !== false || !NATIVE_ERRORS.has(guardResult.code)) return failure('processScanFailed');
+        if (guardResult?.ok !== false || !GUARD_ERRORS.has(guardResult.code)) return failure('processScanFailed');
         const response = failure(guardResult.code);
         if (!dock && ['blocked', 'processesChanged'].includes(guardResult.code)) {
           const blockers = blockersFromNative(guardResult.blockers);
@@ -313,26 +247,16 @@ function createAgySwitcher({
     }
     const liveEmail = publishLiveEmail(after.activeEmail);
     if (!isOrcaActiveTarget(after, uuid, target.email)) {
-      if (selectResult?.timedOut) return failure('orcaTimeout');
-      return failure('orcaVerifyFailed');
+      return failure(selectResult?.timedOut ? 'orcaTimeout' : 'orcaVerifyFailed');
     }
 
-    const linked = currentLinks();
-    let savedAccounts = [];
-    try {
-      const statusResult = await runHelper({ command: 'status', storePath: storePath(), oauthEmails: [...linked.keys()] });
-      if (statusResult?.ok === true && Array.isArray(statusResult.accounts) && statusResult.accounts.length <= 32) {
-        savedAccounts = statusResult.accounts;
-      }
-    } catch { /* Orca switch succeeded and is verified. */ }
-    const merged = mergeAccounts(savedAccounts, after);
-    return formatStatusResponse(merged, liveEmail, linked, event, surface);
+    return formatStatusResponse(after, liveEmail, currentLinks(), event, surface);
   }
 
   async function run(event, command, input = {}, surface = 'settings') {
     if (platform !== 'win32') return failure('unavailable');
     const dock = surface === 'dock';
-    if (!allowSender(event, surface) || (dock && command !== 'status' && command !== 'switch')) return failure('forbidden');
+    if (!allowSender(event, surface)) return failure('forbidden');
     if (!COMMANDS.has(command) || !input || typeof input !== 'object' || Array.isArray(input)) return failure('invalid');
     if (dock && input.confirmationId !== undefined) return failure('invalid');
     if (backgroundRead) {
@@ -341,100 +265,57 @@ function createAgySwitcher({
     }
     if (busy) return failure('busy');
 
-    const request = { command };
+    let orcaId = null;
     let orcaUuid = null;
-    if (['rename', 'remove', 'setQuota', 'switch'].includes(command)) {
-      if (typeof input.id !== 'string' || !ID.test(input.id)) return failure('invalid');
-      request.id = input.id;
-      if (command === 'switch' && input.id.startsWith(ORCA_ID_PREFIX)) {
-        orcaUuid = parseOrcaUuid(input.id);
-        if (!orcaUuid) return failure('invalid');
-      }
-    }
-    if (command === 'rename') {
-      request.label = boundedText(input.label, 127).trim();
-      if (!request.label) return failure('invalid');
-    }
-    if (command === 'setQuota') {
-      request.resetText = input.resetText === null ? null : boundedText(input.resetText, 10_000).trim();
-      if (request.resetText === '') return failure('invalidReset');
-    }
+    let approvedBlockers;
     if (command === 'switch') {
+      orcaUuid = parseOrcaUuid(input.id);
+      if (!orcaUuid) return failure('invalid');
+      orcaId = ORCA_ID_PREFIX + orcaUuid;
+
       const current = confirmation;
       confirmation = undefined;
       if (input.confirmationId !== undefined) {
-        if (!current || input.confirmationId !== current.key || request.id !== current.id || surface !== current.surface
+        if (!current || input.confirmationId !== current.key || orcaId !== current.id || surface !== current.surface
           || event.sender !== current.sender || event.senderFrame !== current.frame || now() >= current.expires) {
           return failure('processesChanged');
         }
-        request.approvedBlockers = current.blockers;
+        approvedBlockers = current.blockers;
       }
-    } else if (command !== 'status') {
-      confirmation = undefined;
     }
 
     busy = true;
     try {
-      if (orcaUuid) {
-        return await handleOrcaSwitch(event, surface, request.id, orcaUuid, request.approvedBlockers);
+      if (command === 'switch') {
+        return await handleOrcaSwitch(event, surface, orcaId, orcaUuid, approvedBlockers);
       }
 
-      request.storePath = storePath();
-      let linked = currentLinks();
-      request.oauthEmails = [...linked.keys()];
-      if (command === 'capture' && !request.oauthEmails.length) return failure('oauthRequired');
-
-      const orcaPromise = command === 'status' ? readOrca(false) : Promise.resolve(null);
-      let result = await runAndObserve(request, { publish: false });
-      const orca = await orcaPromise;
+      const orca = await readOrca(false);
       if (dock && !allowSender(event, surface)) return failure('forbidden');
-      if (dock && command === 'switch' && result?.ok === false && result.code === 'blocked') {
-        const blockers = blockersFromNative(result.blockers);
-        if (blockers.length) {
-          if (!await confirmDockSwitch(event, blockers.map(({ pid, name }) => ({ pid, name })))) return failure('cancelled');
-          // Native consent outlives a hover, but cannot authorize a replaced window or frame.
-          if (!allowSender(event, surface, false)) return failure('forbidden');
-          linked = currentLinks();
-          result = await runAndObserve({ ...request, oauthEmails: [...linked.keys()], approvedBlockers: blockers });
-          if (!allowSender(event, surface, false)) return failure('forbidden');
-        }
+      if (!orca) {
+        onLiveAccount(null);
+        return failure('orcaUnavailable');
       }
-      if (result?.ok === true && Array.isArray(result.accounts) && result.accounts.length <= 32) {
-        const merged = mergeAccounts(result.accounts, orca);
-        const liveEmail = orca ? publishLiveEmail(orca.activeEmail) : publishLiveEmail(result.liveEmail);
-        return formatStatusResponse(merged, liveEmail, linked, event, surface);
-      }
-      if (command === 'status') onLiveAccount(null);
-      if (result?.ok !== false || !NATIVE_ERRORS.has(result.code)) return failure('unavailable');
-      const response = failure(result.code);
-      if (result.code === 'switchFailed' && typeof result.rolledBack === 'boolean') response.rolledBack = result.rolledBack;
-      if (!dock && command === 'switch' && ['blocked', 'processesChanged'].includes(result.code)) {
-        const blockers = blockersFromNative(result.blockers);
-        if (blockers.length && allowSender(event, surface)) {
-          response.confirmationId = recordConfirmation(event, surface, request.id, blockers);
-          response.blockers = blockers.map(({ pid, name }) => ({ pid, name }));
-        }
-      }
-      return response;
+      const liveEmail = publishLiveEmail(orca.activeEmail);
+      return formatStatusResponse(orca, liveEmail, currentLinks(), event, surface);
     } catch {
-      return failure('unavailable');
+      onLiveAccount(null);
+      return failure('orcaUnavailable');
     } finally {
       busy = false;
     }
   }
 
-  // The rail has no IPC access to AGY. Share the helper with interactive commands
-  // so a background read cannot contend with a native switch.
   run.readLiveAccount = () => {
     if (platform !== 'win32' || busy) return;
     return backgroundRead ||= (async () => {
       try {
         const orca = await readOrca(false);
-        if (orca) {
-          publishLiveEmail(orca.activeEmail);
+        if (!orca) {
+          onLiveAccount(null);
           return;
         }
-        await runAndObserve({ command: 'status', storePath: storePath(), oauthEmails: [] });
+        publishLiveEmail(orca.activeEmail);
       } catch {
         onLiveAccount(null);
       }
@@ -462,7 +343,6 @@ function runAgySwitcherHelper(executable, request) {
     child.stdin.on('error', () => { stdinFailed = true; });
     child.on('error', () => reject(new Error('AGY helper unavailable')));
     child.on('close', code => {
-      // Wait for the native transaction to complete even if the reply overflows.
       if (code !== 0 || stdinFailed || length > MAX_REPLY_BYTES) {
         reject(new Error('AGY helper did not complete'));
         return;

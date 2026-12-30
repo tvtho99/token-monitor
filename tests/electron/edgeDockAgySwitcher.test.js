@@ -83,11 +83,10 @@ test('reads once after placement and offers Switch on the inactive saved account
   assert.equal(view.statusCalls.length, 1);
 });
 
-test('a linked account without a saved native session has a label and no switch action', async () => {
+test('an Orca account without an id is not rendered with a switch action', async () => {
   const unsaved = { ...alpha, id: null, active: false };
   const view = fixture({ statusReply: () => ({ ok: true, accounts: [unsaved] }) });
   await view.visit('antigravity:1');
-  assert.ok(view.text().includes('Alpha ' + t('settings.agy.notSaved')));
   assert.equal(view.action('switch'), undefined);
 });
 
@@ -123,20 +122,17 @@ test('ignores completions from a hidden card or an older cell visit', async () =
 });
 
 
-test('refreshes the active marker after a switch may have changed the live session', async () => {
-  for (const [error, refreshed, expectedNotice] of [
-    [{ ok: false, code: 'metadataAfterSwitch' }, { ok: true, accounts: [{ ...alpha, active: false }, { ...beta, active: true }] }, 'metadataAfterSwitch'],
-    [{ ok: false, code: 'switchFailed', rolledBack: false }, { ok: false, code: 'credential' }, 'recoveryFailed']
-  ]) {
-    let reads = 0;
-    const view = fixture({ statusReply: () => reads++ === 0 ? status : refreshed, switchReply: () => error });
-    await view.visit('antigravity:1');
-    await view.action('switch', beta.id).click();
-    assert.equal(reads, 2);
-    assert.ok(view.text().includes(t('settings.agy.' + expectedNotice)));
-    assert.equal(view.text().includes('Alpha ✓ ' + t('settings.agy.active')), false);
-    assert.equal(view.text().includes('Beta ✓ ' + t('settings.agy.active')), refreshed.ok);
-  }
+test('clears active accounts and displays error when Orca is unavailable', async () => {
+  let reads = 0;
+  const view = fixture({
+    statusReply: () => reads++ === 0 ? status : { ok: false, code: 'orcaUnavailable' },
+    switchReply: () => ({ ok: false, code: 'orcaUnavailable' })
+  });
+  await view.visit('antigravity:1');
+  await view.action('switch', beta.id).click();
+  assert.equal(reads, 1);
+  assert.ok(view.text().includes(t('settings.agy.orcaUnavailable')));
+  assert.equal(view.text().includes('Alpha ✓ ' + t('settings.agy.active')), false);
 });
 
 test('marks switching/error row zones, stops click propagation, and defers renders while hovered', async () => {

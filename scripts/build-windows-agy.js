@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { execFileSync } = require('node:child_process');
 
-const SOURCES = ['helper', 'base', 'json', 'timeutil', 'store', 'procguard', 'switch', 'cred'];
+const SOURCES = ['helper', 'base', 'json', 'procguard'];
 const ALLOWED_IMPORT = /^(kernel32|advapi32|ucrtbase|msvcrt|api-ms-win-crt-[\w-]+)\.dll$/i;
 
 function buildWindowsAgy({ root = path.resolve(__dirname, '..') } = {}) {
@@ -14,7 +14,7 @@ function buildWindowsAgy({ root = path.resolve(__dirname, '..') } = {}) {
   execFileSync('gcc', [
     '-std=c11', '-O2', '-Wall', '-Wextra', '-Werror', '-municode', '-mwindows', '-static',
     '-o', output, ...SOURCES.map(name => path.join(root, 'src', 'windows-agy', name + '.c')),
-    '-lkernel32', '-ladvapi32'
+    '-lkernel32'
   ], { stdio: 'inherit', windowsHide: true });
   const details = execFileSync('objdump', ['-p', output], { encoding: 'utf8', windowsHide: true });
   const imports = [...details.matchAll(/DLL Name:\s+(\S+)/g)].map(match => match[1]);

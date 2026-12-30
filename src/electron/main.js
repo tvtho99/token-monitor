@@ -714,7 +714,6 @@ const runAgySwitcher = createAgySwitcher({
       return false;
     }
   },
-  storePath: () => path.join(app.getPath('userData'), 'agy-switcher-accounts.json'),
   dockAccountLabel: (account, peers, index) => accountTitleLabel(account, peers, {
     maskEmail: settings?.maskLimitAccountEmails === true, index
   }),

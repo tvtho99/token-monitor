@@ -40,10 +40,7 @@ int test_alloc_corruptions(void);
 
 void test_base(void);
 void test_json(void);
-void test_time(void);
-void test_store(void);
 void test_guard(void);
-void test_switch(void);
-void test_cred(void);
+void test_helper(void);
 
 #endif

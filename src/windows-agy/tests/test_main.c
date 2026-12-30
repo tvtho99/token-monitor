@@ -97,16 +97,10 @@ int main(void) {
     test_base();
     printf("json\n");
     test_json();
-    printf("time\n");
-    test_time();
-    printf("store\n");
-    test_store();
     printf("guard\n");
     test_guard();
-    printf("switch\n");
-    test_switch();
-    printf("credential manager (disposable fixture namespaces)\n");
-    test_cred();
+    printf("helper\n");
+    test_helper();
     // Toàn bộ các test trên chạy với bộ cấp phát có vùng canh (tests/test_alloc.c).
     printf("memory\n");
     CHECK(test_alloc_corruptions() == 0);
