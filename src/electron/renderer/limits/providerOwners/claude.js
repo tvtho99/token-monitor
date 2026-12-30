@@ -144,6 +144,11 @@ function renderClaudeWebAccounts() {
       add: () => claudeAccountActions.run('claude', null, () => editClaudeWebAccount()), container, t, bridge: window.tokenMonitor,
       getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
       edit: editClaudeWebAccount,
+      inlineAction: account => {
+        const activeKey = host.getActiveAccountKey?.();
+        if (!activeKey || account.source === 'remote' || account.accountKey !== activeKey) return null;
+        return { current: true, label: t('settings.codex.currentAccount') };
+      },
       // Login health belongs to the saved Web credential, not merged OAuth quota.
       secondaryText: account => account.source === 'automatic' && account.accountKey && (account.observation.accountName || account.accountEmail) ? account.sourceName : '',
       detailText: account => account.source === 'automatic' && ['orca', 'opencode', 'pi'].includes(account.observation?.sourceDetail) ? t(`settings.limits.sources.${account.observation.sourceDetail}`) : '',

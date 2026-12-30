@@ -203,6 +203,14 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
       run: (command, input) => ipcRenderer.invoke('agy-switcher:run', command, input)
     }
   } : {}),
+  orca: {
+    getActiveAccounts: () => ipcRenderer.invoke('orca:getActiveAccounts'),
+    onActiveAccounts: (callback) => {
+      const handler = (_event, keys) => callback(keys);
+      ipcRenderer.on('orca:activeAccounts', handler);
+      return () => ipcRenderer.removeListener('orca:activeAccounts', handler);
+    }
+  },
   antigravity: {
     accounts: () => ipcRenderer.invoke('antigravity:accounts'),
     addAccount: () => ipcRenderer.invoke('antigravity:addAccount'),

@@ -30,8 +30,59 @@ const ORCA_MARKER_ENTRIES = Object.freeze([
 ]);
 
 const DEFAULT_ORCA_CLI_TIMEOUT_MS = 8_000;
+const ORCA_SELECT_TIMEOUT_MS = 15_000;
 const ORCA_SNAPSHOT_CACHE_TTL_MS = 15_000;
 const ORCA_SNAPSHOT_MAX_BUFFER_BYTES = 4 * 1024 * 1024;
+const ORCA_SELECT_MAX_BUFFER_BYTES = 1024 * 1024;
+const ORCA_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Select an Orca account via CLI without a shell, with bounded timeout and output.
+ * Accepts a UUID for `antigravity` or `codex`, and `'system'` for `codex` only.
+ * @param {{ agent: string, account: string, orcaCliPath?: string, execFile?: Function, env?: NodeJS.ProcessEnv, timeoutMs?: number, maxBuffer?: number }} params
+ * @returns {Promise<{ ok: boolean, code?: string, timedOut?: boolean }>}
+ */
+function selectOrcaAccount(params) {
+  const agent = params?.agent;
+  const rawAccount = typeof params?.account === 'string' ? params.account.trim().toLowerCase() : '';
+  const validAgent = agent === 'antigravity' || agent === 'codex';
+  const validAccount = ORCA_UUID.test(rawAccount) || (agent === 'codex' && rawAccount === 'system');
+  if (!validAgent || !validAccount) {
+    return Promise.resolve({ ok: false, code: 'invalid', timedOut: false });
+  }
+  const cliPath = params.orcaCliPath || findOrcaCliBinary(params);
+  if (!cliPath) {
+    return Promise.resolve({ ok: false, code: 'orcaUnavailable', timedOut: false });
+  }
+  const execute = params.execFile || execFile;
+  const timeoutMs = Number(params.timeoutMs || ORCA_SELECT_TIMEOUT_MS);
+  const maxBuffer = Number(params.maxBuffer || ORCA_SELECT_MAX_BUFFER_BYTES);
+  return new Promise(resolve => {
+    execute(cliPath, ['account', 'select', '--agent', agent, '--account', rawAccount, '--json'], {
+      env: params.env || process.env,
+      encoding: 'utf8',
+      windowsHide: true,
+      timeout: timeoutMs,
+      killSignal: 'SIGKILL',
+      maxBuffer
+    }, (/** @type {any} */ error, stdout = '') => {
+      if (error?.killed || error?.signal === 'SIGKILL' || error?.code === 'ETIMEDOUT') {
+        resolve({ ok: false, code: 'orcaTimeout', timedOut: true });
+        return;
+      }
+      /** @type {any} */
+      let parsed = null;
+      try { parsed = stdout ? JSON.parse(String(stdout).trim()) : null; } catch { /* handled below */ }
+      if (!error && parsed?.ok === true) {
+        resolve({ ok: true });
+        return;
+      }
+      const message = String(parsed?.error?.message || parsed?.error || error?.message || '');
+      const unavailable = error?.code === 'ENOENT' || /not running|runtime|unreachable|EPERM|ECONNREFUSED/i.test(message);
+      resolve({ ok: false, code: unavailable ? 'orcaUnavailable' : 'orcaSwitchFailed', timedOut: false });
+    });
+  });
+}
 
 /** @type {Map<string, { expiresAt: number, value: any, promise: Promise<any> | null }>} */
 const snapshotCache = new Map();
@@ -360,7 +411,7 @@ async function readOrcaAccountSnapshot(deps = {}) {
   }
   try {
     const value = await runPromise;
-    if (!bypassCache) {
+    if (!bypassCache && cache.get(cacheKey)?.promise === runPromise) {
       cache.set(cacheKey, {
         expiresAt: nowFn() + Number(deps.orcaSnapshotCacheTtlMs || ORCA_SNAPSHOT_CACHE_TTL_MS),
         value,
@@ -569,5 +620,6 @@ module.exports = {
   mapOrcaAntigravityWindows,
   orcaClaudeMetadataByProfile,
   orcaCodexMetadataByProfile,
-  readOrcaAccountSnapshot
+  readOrcaAccountSnapshot,
+  selectOrcaAccount
 };

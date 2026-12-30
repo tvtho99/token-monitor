@@ -78,10 +78,15 @@ function renderCodexAccounts() {
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     inlineAction: (account, name) => {
       if (isActiveAccount(account)) return { current: true, label: t('settings.codex.currentAccount') };
-      if (account.source === 'remote' || ['orca', 'opencode', 'pi'].includes(account.source) || !account.enabled || !window.tokenMonitor.codex.switchSystemAccount) return null;
-      const pending = host.accountControl.stateSignature()[0] === account.id;
+      if (account.source === 'remote' || ['opencode', 'pi'].includes(account.source) || !window.tokenMonitor.codex.switchSystemAccount) return null;
+      const isOrcaOnly = account.source === 'orca';
+      if (isOrcaOnly && host.isOrcaCliAvailable?.() === false) return null;
+      if (!isOrcaOnly && !account.enabled) return null;
+      const switchId = isOrcaOnly && account.accountKey ? `orca-codex:${account.accountKey}` : account.id;
+      if (!switchId) return null;
+      const pending = host.accountControl.stateSignature()[0] === switchId;
       const label = t(pending ? 'limits.codex.switching' : 'limits.codex.switchAccount');
-      return { label, ariaLabel: `${label} · ${name}`, pending, run: () => host.accountControl.switchTo(account.id) };
+      return { label, ariaLabel: `${label} · ${name}`, pending, run: () => host.accountControl.switchTo(switchId) };
     },
     setTooltip: host.setDetailTooltip && ((element, entries) => host.setDetailTooltip(element, entries, { centered: true })),
     detailText: account => {

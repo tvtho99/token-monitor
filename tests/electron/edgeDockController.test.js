@@ -4188,12 +4188,11 @@ test('AGY dock status waits until async bubblePainted makes the card visible, in
   const runAgy = createAgySwitcher({
     platform: 'win32',
     allowSender: (event, surface, visibleOnly) => surface === 'dock' && fixture.controller.allowsAgySwitcher(event, visibleOnly),
-    storePath: () => 'store/agy.json',
     oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'alpha@example.test' }],
-    runHelper: async () => ({
-      ok: true,
-      liveEmail: 'alpha@example.test',
-      accounts: [{ id: 'save-a', email: 'alpha@example.test', label: 'Alpha' }]
+    readOrcaAccounts: async () => ({
+      accounts: [{ id: '11111111-1111-4111-8111-111111111111', email: 'alpha@example.test' }],
+      activeAccountId: '11111111-1111-4111-8111-111111111111',
+      currentAccount: { email: 'alpha@example.test', identityKnown: true }
     })
   });
   const replies = [];
@@ -4245,7 +4244,7 @@ test('AGY dock status waits until async bubblePainted makes the card visible, in
   assert.equal(sentPayload(bubble, 'bubble').visible, true);
   assert.equal(replies.length, 1);
   assert.equal(replies[0].ok, true);
-  assert.equal(dockAgy.matchAccount({ provider: 'antigravity', accountKey: 'key-a', accountEmail: 'alpha@example.test' })?.id, 'save-a');
+  assert.equal(dockAgy.matchAccount({ provider: 'antigravity', accountKey: 'key-a', accountEmail: 'alpha@example.test' })?.id, 'orca-11111111-1111-4111-8111-111111111111');
 
   // Reopen the same placed card: status waits for the new reveal's paint ACK too.
   fixture.ipcMain.emit('edgeDock:dismiss', { sender: bubble.webContents });

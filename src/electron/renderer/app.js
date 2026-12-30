@@ -5062,10 +5062,24 @@ function providersByLimitProviderId(providers) {
 function codexSwitchAccountForProvider(provider) {
   if (!provider || provider.provider !== 'codex') return null;
   if (!provider.accountKey && !provider.accountEmail) return null;
-  return (state.settings?.codexManagedAccounts || []).find((account) => {
+  const managed = (state.settings?.codexManagedAccounts || []).find((account) => {
     if (account.enabled === false) return false;
     return accountIdentityApi.codexAccountMatchesProvider(account, provider);
   }) || null;
+  if (managed) return managed;
+  if (state.orcaActiveAccounts?.orcaCliAvailable !== false
+    && provider.sourceDetail === 'orca'
+    && provider.accountKey
+    && accountIdentityApi.localHasOrcaCodexAccount(state.stats, state.settings?.deviceId || '', provider.accountKey)) {
+    return {
+      id: `orca-codex:${provider.accountKey}`,
+      accountKey: provider.accountKey,
+      accountEmail: provider.accountEmail || '',
+      enabled: true,
+      source: 'orca'
+    };
+  }
+  return null;
 }
 
 function codexActiveAccountMatchesProvider(provider) {
@@ -5096,6 +5110,19 @@ function localLiveCodexProvider() {
 }
 
 function codexActiveAccountFromStats() {
+  const orcaCodexKey = state.orcaActiveAccounts?.codex;
+  if (orcaCodexKey) {
+    const localRows = accountIdentityApi.localDeviceLimitsProviders(state.stats, state.settings?.deviceId || '') || [];
+    const matched = localRows.some(row => row?.provider === 'codex' && row.accountKey === orcaCodexKey);
+    if (matched) {
+      return {
+        id: codexSwitchAccountForProvider({ provider: 'codex', accountKey: orcaCodexKey })?.id || '',
+        email: '',
+        accountKey: orcaCodexKey,
+        accountLabel: ''
+      };
+    }
+  }
   const provider = localLiveCodexProvider();
   if (!provider) return null;
   return {
@@ -18476,11 +18503,19 @@ function renderCustomTrayLayout(stats, layout, height = 44, colors = {}, options
   const activeCodexKey = [selectedCodexKey, detectedCodexKey].find((accountKey) => (
     accountKey && codexProviders.some((provider) => provider.accountKey === accountKey)
   )) || '';
+  const claudeProviders = (stats?.limits?.providers || []).filter((provider) => provider?.provider === 'claude');
+  const orcaClaudeKey = String(state.orcaActiveAccounts?.claude || '').trim();
+  const activeClaudeKey = orcaClaudeKey && claudeProviders.some((provider) => provider.accountKey === orcaClaudeKey)
+    ? orcaClaudeKey
+    : '';
   const resolved = trayLayoutApi.resolveTrayLayout(layout, stats, {
     currency: currentCurrency(),
     ...compactTokenDisplayOptions(),
     nowMs: Date.now(),
-    activeAccountKeys: activeCodexKey ? { codex: activeCodexKey } : {},
+    activeAccountKeys: {
+      ...(activeCodexKey ? { codex: activeCodexKey } : {}),
+      ...(activeClaudeKey ? { claude: activeClaudeKey } : {})
+    },
     availableProviderIds: Object.keys(trayProviderImages),
     liveTokenRates: options.liveTokenRates || displayLiveTokenRateSamples(),
     liveTokenRateFormatter: options.liveTokenRateFormatter || ((value) => formatLiveTokenRate(value)),
@@ -19960,7 +19995,7 @@ displaySettings = window.TokenMonitorDisplaySettings.create({
 
 function createLegacyAccountOwners() {
  const owners = {};
- owners.codex = window.TokenMonitorCodexAccountOwner.create({ document, window, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'codex').label, initial: {codexSignInBusy: state.codexSignInBusy, codexLoginStatus: state.codexLoginStatus, codexWorkspaceChoices: state.codexWorkspaceChoices, codexWorkspaceId: state.codexWorkspaceId, codexLoginUrl: state.codexLoginUrl, codexLoginOutput: state.codexLoginOutput, codexAccountError: state.codexAccountError, codexSignInFlowId: state.codexSignInFlowId, codexAccountExpanded: state.codexAccountExpanded}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('codex'), accountControl: codexAccountControl, getActiveAccount: () => state.codexActiveAccount, setDetailTooltip: (...args) => limitWindowsView.setDetailTooltip(...args), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, strictLocalProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), accountShellApi, t: (...args) => t(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), limitProviderPresentationApi, accountIdentityApi, refreshStats: (...args) => refreshStats(...args), copyToClipboard: (...args) => copyToClipboard(...args) });
+ owners.codex = window.TokenMonitorCodexAccountOwner.create({ document, window, isOrcaCliAvailable: () => state.orcaActiveAccounts?.orcaCliAvailable !== false, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'codex').label, initial: {codexSignInBusy: state.codexSignInBusy, codexLoginStatus: state.codexLoginStatus, codexWorkspaceChoices: state.codexWorkspaceChoices, codexWorkspaceId: state.codexWorkspaceId, codexLoginUrl: state.codexLoginUrl, codexLoginOutput: state.codexLoginOutput, codexAccountError: state.codexAccountError, codexSignInFlowId: state.codexSignInFlowId, codexAccountExpanded: state.codexAccountExpanded}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('codex'), accountControl: codexAccountControl, getActiveAccount: () => state.codexActiveAccount, setDetailTooltip: (...args) => limitWindowsView.setDetailTooltip(...args), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, strictLocalProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), accountShellApi, t: (...args) => t(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), limitProviderPresentationApi, accountIdentityApi, refreshStats: (...args) => refreshStats(...args), copyToClipboard: (...args) => copyToClipboard(...args) });
  Object.defineProperty(state, 'codexSignInBusy', { configurable: true, get: () => owners.codex.state.codexSignInBusy, set: value => { owners.codex.state.codexSignInBusy = value; } });
  Object.defineProperty(state, 'codexLoginStatus', { configurable: true, get: () => owners.codex.state.codexLoginStatus, set: value => { owners.codex.state.codexLoginStatus = value; } });
  Object.defineProperty(state, 'codexWorkspaceChoices', { configurable: true, get: () => owners.codex.state.codexWorkspaceChoices, set: value => { owners.codex.state.codexWorkspaceChoices = value; } });
@@ -19992,7 +20027,22 @@ function createLegacyAccountOwners() {
  Object.defineProperty(state, 'workbuddyLoginStatusKey', { configurable: true, get: () => owners.workbuddy.state.workbuddyLoginStatusKey, set: value => { owners.workbuddy.state.workbuddyLoginStatusKey = value; } });
  Object.defineProperty(state, 'workbuddyLoginUrl', { configurable: true, get: () => owners.workbuddy.state.workbuddyLoginUrl, set: value => { owners.workbuddy.state.workbuddyLoginUrl = value; } });
  Object.defineProperty(state, 'workbuddyAccountExpanded', { configurable: true, get: () => owners.workbuddy.state.workbuddyAccountExpanded, set: value => { owners.workbuddy.state.workbuddyAccountExpanded = value; } });
- owners.claude = window.TokenMonitorClaudeAccountOwner.create({ document, window, strictLocalProviderStatuses, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'claude').label, accountShellApi, initial: {}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('claude'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), t: (...args) => t(...args), setAccountPanelMessage: (...args) => setAccountPanelMessage(...args), renderExternalProviderStatus: (...args) => renderExternalProviderStatus(...args), commitAccountCredential: (...args) => commitAccountCredential(...args), refreshStats: (...args) => refreshStats(...args), apiKeyAccountStatusText: (...args) => apiKeyAccountStatusText(...args), limitProviderEnabled: (...args) => limitProviderEnabled(...args), currentLocale: (...args) => currentLocale(...args) });
+ owners.claude = window.TokenMonitorClaudeAccountOwner.create({ document, window, strictLocalProviderStatuses, getActiveAccountKey: () => state.orcaActiveAccounts?.claude || null, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'claude').label, accountShellApi, initial: {}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('claude'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), t: (...args) => t(...args), setAccountPanelMessage: (...args) => setAccountPanelMessage(...args), renderExternalProviderStatus: (...args) => renderExternalProviderStatus(...args), commitAccountCredential: (...args) => commitAccountCredential(...args), refreshStats: (...args) => refreshStats(...args), apiKeyAccountStatusText: (...args) => apiKeyAccountStatusText(...args), limitProviderEnabled: (...args) => limitProviderEnabled(...args), currentLocale: (...args) => currentLocale(...args) });
+ if (window.tokenMonitor.orca) {
+   const applyOrcaActiveKeys = keys => {
+     state.orcaActiveAccounts = keys && typeof keys === 'object' ? keys : null;
+     if (state.orcaActiveAccounts?.codex) {
+       clearCodexPendingActiveAccount();
+     }
+     applyCodexActiveAccountFromStats();
+     renderLimits();
+     renderCodexAccounts();
+     owners.claude?.renderClaudeWebAccounts?.();
+     renderSettingsSummaries();
+   };
+   window.tokenMonitor.orca.onActiveAccounts(applyOrcaActiveKeys);
+   void window.tokenMonitor.orca.getActiveAccounts().then(applyOrcaActiveKeys).catch(() => {});
+ }
 
  owners.opencode = window.TokenMonitorOpencodeAccountOwner.create({ document, window, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'opencode').label, initial: {opencodeProfileCount: state.opencodeProfileCount}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('opencode'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), renderAccountShellError: (...args) => renderAccountShellError(...args), accountProfileRequests, accountProfileStatuses, t: (...args) => t(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), setAccountShellError: (...args) => setAccountShellError(...args), accountShellApi, encodeURIComponent: (...args) => encodeURIComponent(...args), accountProfileSaves });
  Object.defineProperty(state, 'opencodeProfileCount', { configurable: true, get: () => owners.opencode.state.opencodeProfileCount, set: value => { owners.opencode.state.opencodeProfileCount = value; } });

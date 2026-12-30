@@ -2,241 +2,258 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { createAgySwitcher, dockSwitchPrompt } = require('../../src/electron/providers/antigravity/agySwitcher');
+const { createAgySwitcher } = require('../../src/electron/providers/antigravity/agySwitcher');
 const { accountKey } = require('../../src/shared/providers/antigravity/oauth');
-const { translate } = require('../../src/electron/renderer/i18n');
 
 const mainFrame = {};
 const sender = { mainFrame };
 const event = { sender, senderFrame: mainFrame };
 const allowed = candidate => candidate === event;
-const accounts = [{ id: 'save-a', email: 'a@example.test', label: 'Account A', plan: 'pro', resetAt: null, lastUsedAt: null }];
-const success = { ok: true, accounts, liveEmail: 'a@example.test' };
-const blockers = [{ pid: 42, name: 'agy.exe', startedAt: '0123456789abcdef' }];
 
-function setup(runHelper, extra = {}) {
+const ORCA_UUID_A = '11111111-1111-4111-8111-111111111111';
+const ORCA_UUID_B = '22222222-2222-4222-8222-222222222222';
+const ORCA_ID_A = 'orca-' + ORCA_UUID_A;
+const ORCA_ID_B = 'orca-' + ORCA_UUID_B;
+
+function orcaSnapshot({ activeAccountId = ORCA_UUID_A, currentEmail = 'a@example.test', extraAccounts = [] } = {}) {
+  return {
+    accounts: [
+      { id: ORCA_UUID_A, email: 'a@example.test', subject: 'sub-secret-a', authMethod: 'oauth', createdAt: 1, updatedAt: 2 },
+      { id: ORCA_UUID_B, email: 'b@example.test', subject: 'sub-secret-b', authMethod: 'oauth', createdAt: 3, updatedAt: 4 },
+      ...extraAccounts
+    ],
+    activeAccountId,
+    selectedAccountId: activeAccountId,
+    restoresSelectionAtLaunch: true,
+    currentAccount: currentEmail ? { email: currentEmail, subject: 'sub-secret', authMethod: 'oauth', identityKnown: true, expiresIn: 3600 } : null,
+    agyInstalled: true
+  };
+}
+
+function setup(extra = {}) {
   return createAgySwitcher({
-    platform: 'win32', allowSender: allowed, storePath: () => 'private-store/accounts.json',
-    oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'a@example.test' }], runHelper, ...extra
+    platform: 'win32',
+    allowSender: allowed,
+    oauthAccounts: () => [],
+    readOrcaAccounts: async () => orcaSnapshot(),
+    selectOrcaAccount: async () => ({ ok: true }),
+    clearOrcaCache: () => {},
+    isInstalled: () => true,
+    ...extra
   });
 }
 
-test('rejects native commands from untrusted settings and non-Windows callers', async () => {
+test('rejects untrusted callers, non-Windows platforms, malformed ids, and removed commands', async () => {
   let calls = 0;
-  const runHelper = async () => { calls++; return success; };
-  const run = setup(runHelper);
+  const run = setup({ selectOrcaAccount: async () => { calls++; return { ok: true }; } });
   assert.deepEqual(await run({ sender, senderFrame: {} }, 'status'), { ok: false, code: 'forbidden' });
-  assert.deepEqual(await setup(runHelper, { platform: 'linux' })(event, 'status'), { ok: false, code: 'unavailable' });
-  assert.deepEqual(await run(event, 'runAnything'), { ok: false, code: 'invalid' });
+  assert.deepEqual(await setup({ platform: 'linux' })(event, 'status'), { ok: false, code: 'unavailable' });
+  for (const removed of ['capture', 'rename', 'remove', 'setQuota', 'import', 'runAnything']) {
+    assert.deepEqual(await run(event, removed), { ok: false, code: 'invalid' });
+  }
+  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }), { ok: false, code: 'invalid' });
   assert.deepEqual(await run(event, 'switch', { id: '__backup__' }), { ok: false, code: 'invalid' });
+  assert.deepEqual(await run(event, 'switch', { id: 'orca-not-a-uuid' }), { ok: false, code: 'invalid' });
+  assert.deepEqual(await run(event, 'switch', { id: 'orca-../etc' }), { ok: false, code: 'invalid' });
   assert.equal(calls, 0);
 });
 
-test('one-click capture sends only host-owned inputs and returns allowlisted account metadata', async () => {
-  const fresh = { ...accounts[0], id: 'fresh', label: 'a@example.test', plan: null };
-  const run = setup(async (input) => {
-    assert.deepEqual(input, {
-      command: 'capture', storePath: 'private-store/accounts.json', oauthEmails: ['a@example.test']
-    });
-    return { ...success, token: 'ignored', accounts: [{ ...fresh, credential: 'ignored' }] };
-  });
-  const noOAuth = setup(() => assert.fail('must not start capture without a local OAuth account'), { oauthAccounts: () => [] });
-  assert.deepEqual(await noOAuth(event, 'capture'), { ok: false, code: 'oauthRequired' });
-  assert.deepEqual(await run(event, 'capture', {
-    email: 'untrusted@example.test', label: 'untrusted', plan: 'ultra', ownershipConfirmed: false,
-    storePath: 'untrusted', oauthEmails: ['unsafe'], approvedBlockers: blockers
-  }), { ...success, accounts: [fresh] });
-});
-
-test('switch confirmation is bound to the requesting frame and account, single use, and re-enters the helper with fresh OAuth links', async () => {
-  const calls = [];
-  let emails = ['a@example.test'];
-  const run = setup(async (input) => {
-    calls.push(input);
-    return input.approvedBlockers ? success : { ok: false, code: 'blocked', blockers };
-  }, { oauthAccounts: () => emails.map(accountEmail => ({ accountEmail })) });
-  const blocked = await run(event, 'switch', { id: 'save-a', approvedBlockers: blockers });
-  assert.equal(blocked.code, 'blocked');
-  assert.deepEqual(blocked.blockers, [{ pid: 42, name: 'agy.exe' }]);
-  assert.equal(calls[0].approvedBlockers, undefined);
-
-  assert.deepEqual(await run(event, 'switch', { id: 'wrong', confirmationId: blocked.confirmationId }), { ok: false, code: 'processesChanged' });
-  const fresh = await run(event, 'switch', { id: 'save-a' });
-  emails = ['a@example.test', 'b@example.test'];
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a', confirmationId: fresh.confirmationId }), success);
-  assert.deepEqual(calls.at(-1).approvedBlockers, blockers);
-  assert.deepEqual(calls.at(-1).oauthEmails, emails);
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a', confirmationId: fresh.confirmationId }), { ok: false, code: 'processesChanged' });
-});
-
-test('overlapping operations cannot start another helper and native failures stay redacted', async () => {
-  let complete;
-  const run = setup(() => new Promise((resolve) => { complete = resolve; }));
-  const pending = run(event, 'switch', { id: 'save-a' });
-  assert.deepEqual(await run(event, 'remove', { id: 'save-a' }), { ok: false, code: 'busy' });
-  complete({ ok: false, code: 'switchFailed', rolledBack: true, error: 'credential detail' });
-  assert.deepEqual(await pending, { ok: false, code: 'switchFailed', rolledBack: true });
-  const failing = setup(async () => { throw new Error('private details'); });
-  assert.deepEqual(await failing(event, 'status'), { ok: false, code: 'unavailable' });
-});
-
-test('host AGY reads and interactive switches publish the same verified identity', async () => {
-  const liveAccounts = [];
-  const commands = [];
-  let finishStatus;
-  const run = setup(request => {
-    commands.push(request.command);
-    if (request.command === 'status') {
-      assert.deepEqual(request.oauthEmails, []);
-      return new Promise(resolve => { finishStatus = resolve; });
+test('switches directly through Orca with no process scan or confirmation in Settings and Dock', async () => {
+  let activeId = ORCA_UUID_A;
+  let activeEmail = 'a@example.test';
+  const selected = [];
+  const bypassFlags = [];
+  const run = setup({
+    readOrcaAccounts: async ({ bypassCache } = {}) => {
+      bypassFlags.push(Boolean(bypassCache));
+      return orcaSnapshot({ activeAccountId: activeId, currentEmail: activeEmail });
+    },
+    selectOrcaAccount: async uuid => {
+      selected.push(uuid);
+      activeId = uuid;
+      activeEmail = uuid === ORCA_UUID_B ? 'b@example.test' : 'a@example.test';
+      return { ok: true };
     }
-    return { ...success, liveEmail: 'B@EXAMPLE.TEST' };
-  }, {
-    onLiveAccount: account => liveAccounts.push(account)
   });
 
-  const reading = run.readLiveAccount();
-  assert.equal(run.readLiveAccount(), reading);
-  const switching = run(event, 'switch', { id: 'save-a' });
-  assert.deepEqual(commands, ['status']);
-  finishStatus(success);
-  await reading;
-  assert.equal((await switching).ok, true);
-  assert.deepEqual(commands, ['status', 'switch']);
-  assert.deepEqual(liveAccounts, ['a@example.test', 'b@example.test'].map(accountEmail => ({
-    provider: 'antigravity', accountEmail, accountKey: accountKey(accountEmail)
-  })));
+  // Settings switch calls select once immediately.
+  const settingsRes = await run(event, 'switch', { id: ORCA_ID_B });
+  assert.equal(settingsRes.ok, true);
+  assert.equal(settingsRes.liveEmail, 'b@example.test');
+  assert.deepEqual(selected, [ORCA_UUID_B]);
+  assert.equal(bypassFlags.every(Boolean), true);
 
-  const signedOut = run.readLiveAccount();
-  finishStatus({ ...success, liveEmail: null });
-  await signedOut;
-  assert.equal(liveAccounts.at(-1), null);
+  // Dock switch behaves identically (calls select once immediately, no prompt).
+  const dockRes = await run(event, 'switch', { id: ORCA_ID_A }, 'dock');
+  assert.equal(dockRes.ok, true);
+  assert.equal(dockRes.accounts.find(a => a.active)?.id, ORCA_ID_A);
+  assert.deepEqual(selected, [ORCA_UUID_B, ORCA_UUID_A]);
 });
 
-test('the Dock gets only linked switch targets and cannot manage saved sessions', async () => {
+test('lists Orca accounts without raw fields and applies dock masking', async () => {
   const dockFrame = {};
   const dockSender = { mainFrame: dockFrame };
   const dockEvent = { sender: dockSender, senderFrame: dockFrame };
-  const linked = { ...accounts[0], id: 'save-b', email: 'b@example.test', label: 'b@example.test' };
-  const unlinked = { ...accounts[0], id: 'save-c', email: 'c@example.test', label: 'Unlinked' };
-  const calls = [];
-  const run = setup(async (request) => {
-    calls.push(request.command);
-    return { ...success, accounts: [...accounts, linked, unlinked] };
-  }, {
+  const run = setup({
     allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
-    oauthAccounts: () => [
-      { accountKey: 'key-a', accountEmail: 'A@EXAMPLE.TEST' },
-      { accountKey: accountKey('b@example.test'), accountEmail: 'b@example.test' },
-      { accountKey: accountKey('d@example.test'), accountEmail: 'd@example.test' }
-    ],
-    dockAccountLabel: () => 'Masked'
-
+    oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'A@EXAMPLE.TEST' }],
+    readOrcaAccounts: async () => orcaSnapshot({
+      activeAccountId: ORCA_UUID_B,
+      currentEmail: 'b@example.test',
+      extraAccounts: [{ id: 'not-a-uuid', email: 'bad@example.test' }]
+    }),
+    dockAccountLabel: account => `masked:${account.accountEmail.toLowerCase().slice(0, 1)}`
   });
-  assert.deepEqual(await run(event, 'import'), { ok: false, code: 'invalid' });
-  assert.deepEqual(await run(dockEvent, 'remove', { id: 'save-a' }, 'dock'), { ok: false, code: 'forbidden' });
-  assert.deepEqual(await run(event, 'status', {}, 'dock'), { ok: false, code: 'forbidden' });
-  assert.deepEqual(await run(dockEvent, 'status', {}, 'dock'), {
+
+  const settingsStatus = await run(event, 'status');
+  assert.equal(settingsStatus.ok, true);
+  assert.equal(settingsStatus.liveEmail, 'b@example.test');
+  assert.equal(settingsStatus.activeAccountId, ORCA_ID_B);
+  assert.deepEqual(settingsStatus.accounts, [
+    { id: ORCA_ID_A, email: 'a@example.test', label: 'a@example.test', source: 'orca' },
+    { id: ORCA_ID_B, email: 'b@example.test', label: 'b@example.test', source: 'orca' }
+  ]);
+  assert.doesNotMatch(JSON.stringify(settingsStatus), /sub-secret|authMethod|createdAt|updatedAt|expiresIn|restoresSelectionAtLaunch/);
+
+  const dockStatus = await run(dockEvent, 'status', {}, 'dock');
+  assert.deepEqual(dockStatus, {
     ok: true,
     accounts: [
-      { accountKey: 'key-a', accountKeyAliases: [accountKey('a@example.test')], accountDisplayName: 'Masked', id: 'save-a', active: true },
-      { accountKey: accountKey('b@example.test'), accountDisplayName: 'Masked', id: 'save-b', active: false },
-      { accountKey: accountKey('d@example.test'), accountDisplayName: 'Masked', id: null, active: false }
+      { accountKey: 'key-a', accountKeyAliases: [accountKey('a@example.test')], accountDisplayName: 'masked:a', id: ORCA_ID_A, source: 'orca', active: false },
+      { accountKey: accountKey('b@example.test'), accountDisplayName: 'masked:b', id: ORCA_ID_B, source: 'orca', active: true }
     ]
   });
-  assert.deepEqual(calls, ['status']);
 });
 
-test('a dock status reply is discarded when the requesting detail has closed', async () => {
-  let visible = true;
-  let complete;
-  const run = setup(() => new Promise(resolve => { complete = resolve; }), {
-    allowSender: () => visible
-  });
-  const pending = run(event, 'status', {}, 'dock');
-  visible = false;
-  complete(success);
-  assert.deepEqual(await pending, { ok: false, code: 'forbidden' });
+test('returns orcaNotInstalled without reading CLI and orcaUnavailable when stopped', async () => {
+  let reads = 0;
+  const notInstalled = setup({ isInstalled: () => false, readOrcaAccounts: async () => { reads++; return orcaSnapshot(); } });
+  assert.deepEqual(await notInstalled(event, 'status'), { ok: false, code: 'orcaNotInstalled' });
+  assert.equal(reads, 0);
+
+  const liveAccounts = [];
+  const stopped = setup({ readOrcaAccounts: async () => null, onLiveAccount: account => liveAccounts.push(account) });
+  assert.deepEqual(await stopped(event, 'status'), { ok: false, code: 'orcaUnavailable' });
+  assert.equal(liveAccounts.at(-1), null);
 });
 
-test('the Dock retries with the approved processes even if its hover card closes', async () => {
-  const calls = [];
-  let visible = true;
-  let approve = false;
-  let linked = ['a@example.test'];
-  const run = setup(async request => {
-    calls.push(request);
-    return request.approvedBlockers ? success : { ok: false, code: 'blocked', blockers };
-  }, {
-    allowSender: (candidate, surface, visibleOnly = true) =>
-      candidate === event && surface === 'dock' && (visible || !visibleOnly),
-    oauthAccounts: () => linked.map(accountEmail => ({ accountEmail })),
-    confirmDockSwitch: (candidate, displayed) => {
-      assert.equal(candidate, event);
-      assert.deepEqual(displayed, [{ pid: 42, name: 'agy.exe' }]);
-      if (approve) {
-        visible = false;
-        linked = ['a@example.test', 'b@example.test'];
+test('handles CLI error, timeout re-read, verification mismatch, and non-timeout live re-read', async () => {
+  let activeId = ORCA_UUID_A;
+  let activeEmail = 'a@example.test';
+  let cleared = 0;
+  let mode = 'error';
+  const liveAccounts = [];
+  const run = setup({
+    readOrcaAccounts: async () => orcaSnapshot({ activeAccountId: activeId, currentEmail: activeEmail }),
+    clearOrcaCache: () => { cleared++; },
+    onLiveAccount: account => liveAccounts.push(account),
+    selectOrcaAccount: async uuid => {
+      if (mode === 'error') {
+        activeId = uuid;
+        activeEmail = 'b@example.test';
+        return { ok: false, code: 'orcaSwitchFailed', timedOut: false };
       }
-      return approve;
+      if (mode === 'timeout-applied') {
+        activeId = uuid;
+        activeEmail = 'b@example.test';
+        return { ok: false, code: 'orcaTimeout', timedOut: true };
+      }
+      if (mode === 'timeout-not-applied') return { ok: false, code: 'orcaTimeout', timedOut: true };
+      return { ok: true };
     }
   });
 
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a', confirmationId: 'spoofed' }, 'dock'),
-    { ok: false, code: 'invalid' });
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a', approvedBlockers: blockers }, 'dock'),
-    { ok: false, code: 'cancelled' });
-  assert.equal(calls.length, 1);
-  assert.equal(calls[0].approvedBlockers, undefined);
+  // Non-timeout error still re-reads and publishes real live email.
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'orcaSwitchFailed' });
+  assert.equal(liveAccounts.at(-1)?.accountEmail, 'b@example.test');
 
-  approve = true;
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: true, accounts: [] });
-  assert.equal(calls.length, 3);
-  assert.deepEqual(calls[2].approvedBlockers, blockers);
-  assert.equal(calls[2].id, 'save-a');
-  assert.deepEqual(calls[2].oauthEmails, linked);
+  activeId = ORCA_UUID_A;
+  activeEmail = 'a@example.test';
+  mode = 'timeout-applied';
+  const applied = await run(event, 'switch', { id: ORCA_ID_B });
+  assert.equal(applied.ok, true);
+  assert.equal(applied.liveEmail, 'b@example.test');
+  assert.ok(cleared >= 1);
+
+  mode = 'timeout-not-applied';
+  activeId = ORCA_UUID_A;
+  activeEmail = 'a@example.test';
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'orcaTimeout' });
+
+  mode = 'mismatch';
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'orcaVerifyFailed' });
 });
 
-test('the Dock cancels an approved retry if the originating window is gone', async () => {
-  let available = true;
-  const run = setup(async request => {
-    assert.equal(request.approvedBlockers, undefined);
-    return { ok: false, code: 'blocked', blockers };
-  }, {
-    allowSender: () => available,
-    confirmDockSwitch: () => {
-      available = false;
-      return true;
+test('double click returns busy, stale frame is rejected before select, and login drift updates marker', async () => {
+  let finish;
+  let selects = 0;
+  let allowedNow = true;
+  let activeId = ORCA_UUID_A;
+  let activeEmail = 'a@example.test';
+  const liveAccounts = [];
+  const run = setup({
+    allowSender: candidate => allowedNow && candidate === event,
+    readOrcaAccounts: async () => orcaSnapshot({ activeAccountId: activeId, currentEmail: activeEmail }),
+    onLiveAccount: account => liveAccounts.push(account),
+    selectOrcaAccount: uuid => {
+      selects++;
+      return new Promise(resolve => {
+        finish = () => {
+          activeId = uuid;
+          activeEmail = uuid === ORCA_UUID_B ? 'b@example.test' : 'a@example.test';
+          resolve({ ok: true });
+        };
+      });
     }
   });
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: false, code: 'forbidden' });
+
+  const first = run(event, 'switch', { id: ORCA_ID_B });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'busy' });
+  assert.equal(selects, 1);
+  finish();
+  assert.equal((await first).ok, true);
+
+  // Stale window rejected before select.
+  allowedNow = false;
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_A }), { ok: false, code: 'forbidden' });
+  assert.equal(selects, 1);
+
+  // Login drift back to A updates active marker with no error and no re-switch.
+  allowedNow = true;
+  activeId = ORCA_UUID_A;
+  activeEmail = 'a@example.test';
+  await run.readLiveAccount();
+  assert.equal(liveAccounts.at(-1)?.accountEmail, 'a@example.test');
+  assert.equal(selects, 1);
 });
 
+test('matches active account by Orca id when two accounts share an email and disambiguates colliding masked labels', async () => {
+  const { accountTitleLabel } = require('../../src/electron/renderer/accountIdentity');
+  const dockFrame = {};
+  const dockSender = { mainFrame: dockFrame };
+  const dockEvent = { sender: dockSender, senderFrame: dockFrame };
+  const shared = {
+    accounts: [
+      { id: ORCA_UUID_A, email: 'alice1@example.test' },
+      { id: ORCA_UUID_B, email: 'alice2@example.test' }
+    ],
+    activeAccountId: ORCA_UUID_B,
+    currentAccount: { email: 'alice2@example.test', identityKnown: true }
+  };
+  const run = setup({
+    allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
+    oauthAccounts: () => [],
+    readOrcaAccounts: async () => shared,
+    dockAccountLabel: (account, peers, index) => accountTitleLabel(account, peers, { maskEmail: true, index })
+  });
 
-test('the native warning lists each process and defaults to Cancel', () => {
-  const options = dockSwitchPrompt((key, values) => translate('en', key, values), [
-    { pid: 42, name: 'agy.exe' }, { pid: 43, name: 'Antigravity.exe' }
+  const settingsStatus = await run(event, 'status');
+  assert.equal(settingsStatus.activeAccountId, ORCA_ID_B);
+  const dockStatus = await run(dockEvent, 'status', {}, 'dock');
+  assert.deepEqual(dockStatus.accounts.map(a => ({ id: a.id, active: a.active })), [
+    { id: ORCA_ID_A, active: false },
+    { id: ORCA_ID_B, active: true }
   ]);
-  assert.equal(options.type, 'warning');
-  assert.equal(options.buttons[options.defaultId], 'Cancel');
-  assert.equal(options.buttons[options.cancelId], 'Cancel');
-  assert.equal(options.buttons[1], 'End processes and switch');
-  assert.match(options.detail, /agy\.exe \(PID 42\)/);
-  assert.match(options.detail, /Antigravity\.exe \(PID 43\)/);
-});
-
-test('the Dock reports a changed process list without reusing approval', async () => {
-  let prompts = 0;
-  const runs = [];
-  const run = setup(async request => {
-    runs.push(request);
-    return request.approvedBlockers
-      ? { ok: false, code: 'processesChanged', blockers: [{ ...blockers[0], pid: 99 }] }
-      : { ok: false, code: 'blocked', blockers };
-  }, { confirmDockSwitch: () => { prompts++; return true; } });
-
-  assert.deepEqual(await run(event, 'switch', { id: 'save-a' }, 'dock'), { ok: false, code: 'processesChanged' });
-  assert.equal(prompts, 1);
-  assert.equal(runs.length, 2);
-  assert.deepEqual(runs[1].approvedBlockers, blockers);
+  assert.notEqual(dockStatus.accounts[0].accountDisplayName, dockStatus.accounts[1].accountDisplayName);
 });

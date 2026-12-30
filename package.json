@@ -18,7 +18,6 @@
     "test:coverage": "c8 npm test",
     "build:mac-widget": "node scripts/build-macos-widget.js",
     "build:windows-dock": "node scripts/build-windows-dock.js",
-    "build:windows-agy": "node scripts/build-windows-agy.js",
     "dev:mac-widget": "node scripts/dev-macos-widget.js",
     "verify:mac:widget-app": "node scripts/verify-macos-widget-app.js",
     "sync:worker": "node scripts/sync-worker-shared.js",
@@ -122,10 +121,6 @@
         {
           "from": "build/windows-dock/TokenMonitor.DockBackdrop.exe",
           "to": "windows-dock/TokenMonitor.DockBackdrop.exe"
-        },
-        {
-          "from": "build/windows-agy/TokenMonitor.AgySwitcher.exe",
-          "to": "windows-agy/TokenMonitor.AgySwitcher.exe"
         }
       ],
       "target": [

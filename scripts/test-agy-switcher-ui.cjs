@@ -6,9 +6,9 @@ const assert = require('node:assert/strict');
 const { mkdtempSync, readFileSync } = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const vm = require('node:vm');
 const { setTimeout: pause } = require('node:timers/promises');
 const { contentSecurityPolicyForRequest } = require('../src/electron/contentSecurityPolicy');
+const { createDefaultSettings } = require('../src/electron/settings/defaults.mts');
 
 if (process.platform !== 'win32') throw new Error('Run the AGY Switcher smoke test on Windows.');
 
@@ -19,66 +19,51 @@ app.setPath('sessionData', scratch);
 app.disableHardwareAcceleration();
 
 function settingsDefaults() {
-  const source = readFileSync(path.join(root, 'src/electron/main.js'), 'utf8');
-  const fn = source.slice(source.indexOf('function defaultSettings()'), source.indexOf('\nfunction normalizeCollectionMode('));
-  return vm.runInNewContext(fn + ';defaultSettings()', {
-    process: { env: {} }, HUB_DEFAULT_PORT: 17321, HOME_LIMIT_ACCOUNT_COUNT_DEFAULT: 3,
-    ...require('../src/shared/limits/collector'), ...require('../src/shared/currency'),
-    ...require('../src/shared/trayLayout'), ...require('../src/shared/clientTracking'),
-    ...require('../src/electron/syncUploadScheduler'), ...require('../src/electron/syncContentRuntime'),
-    ...require('../src/electron/macBackdropMode'),
-    ...require('../src/electron/renderer/viewDisplayPreferences'), ...require('../src/electron/renderer/homeModulePreferences'),
-    ...require('../src/electron/limits/accountSettings'),
-    fontSettingsApi: require('../src/shared/fontSettings'), pluginPlacements: require('../src/shared/plugins/placements'),
-    normalizeHistoryIntervalMs: () => 60000, defaultDeviceId: () => 'fixture', defaultLimitProviderOrder: () => ''
-  });
+  return createDefaultSettings({ env: {}, platform: 'win32', getDefaultDeviceId: () => 'fixture' });
 }
 
-const fakeAccounts = [
-  { id: 'alpha', email: 'alpha@example.test', label: 'Alpha', plan: 'pro', resetAt: null, lastUsedAt: null },
-  { id: 'beta', email: 'beta@example.test', label: 'Beta', plan: 'ultra', resetAt: null, lastUsedAt: null }
-];
-const oauthAccounts = fakeAccounts.map(({ id, email, label }) => ({
-  id: 'oauth-' + id, accountKey: 'antigravity:' + id, accountEmail: email, accountName: label, enabled: true
-}));
-let activeEmail = fakeAccounts[0].email;
-const savedAccounts = [];
+const fakeAccounts = Array.from({ length: 9 }, (_, index) => {
+  const n = index + 1;
+  const email = `acct${n}@example.test`;
+  return {
+    id: `orca-${String(n).repeat(8)}-1111-4111-8111-111111111111`,
+    email,
+    label: email,
+    source: 'orca'
+  };
+});
+
+let activeId = fakeAccounts[0].id;
+let orcaMode = 'running';
 const commands = [];
 
 function runAgySwitcher(_event, command, input) {
   commands.push({ command, input });
-  const status = () => ({ ok: true, accounts: [...savedAccounts], liveEmail: activeEmail });
+  if (orcaMode === 'notInstalled') return { ok: false, code: 'orcaNotInstalled' };
+  if (orcaMode === 'stopped') return { ok: false, code: 'orcaUnavailable' };
+  const status = () => {
+    const active = fakeAccounts.find(account => account.id === activeId);
+    return {
+      ok: true,
+      accounts: [...fakeAccounts],
+      liveEmail: active?.email || null,
+      activeAccountId: activeId
+    };
+  };
   if (command === 'status') return status();
-  if (command === 'capture') {
-    const account = fakeAccounts.find(entry => entry.email === activeEmail);
-    assert.deepEqual(input, {});
-    assert.equal(savedAccounts.some(entry => entry.id === account.id), false);
-    savedAccounts.push({ ...account, label: account.email, plan: null });
-    return status();
-  }
   if (command === 'switch') {
-    const target = savedAccounts.find(account => account.id === input.id);
-    assert.ok(target, 'switch target is a saved session');
-    if (target.id === 'alpha') {
-      if (!input.confirmationId) {
-        return {
-          ok: false, code: 'blocked', blockers: [{ pid: 1234, name: 'agy.exe' }],
-          confirmationId: 'close-agy-for-alpha'
-        };
-      }
-      assert.equal(input.confirmationId, 'close-agy-for-alpha');
-    } else {
-      assert.equal(input.confirmationId, undefined);
-    }
-    activeEmail = target.email;
+    const target = fakeAccounts.find(account => account.id === input.id);
+    assert.ok(target, 'switch target is an Orca account');
+    activeId = target.id;
     return status();
   }
   throw new Error('Unexpected AGY command ' + command);
 }
+
 async function smoke() {
   let settings = {
     ...settingsDefaults(), language: 'en', systemGlass: false, reduceMotion: 'on',
-    antigravityManagedAccounts: oauthAccounts, limitProviders: 'antigravity', limitProviderOrder: 'antigravity'
+    antigravityManagedAccounts: [], limitProviders: 'antigravity', limitProviderOrder: 'antigravity'
   };
   const period = { totalTokens: 42, costUsd: 0, sessions: [], devices: [] };
   const stats = { updatedAt: new Date().toISOString(), periods: { today: period, month: period, allTime: period }, devices: [], limits: { providers: [] } };
@@ -108,7 +93,7 @@ async function smoke() {
     'stats:get': () => stats, 'stream:status': () => ({ connected: true, mode: 'local' }),
     'hub:getInfo': () => ({ mode: 'local', devices: [] }),
     'appearance:getBackgroundImage': () => null,
-    'antigravity:accounts': () => oauthAccounts,
+    'antigravity:accounts': () => [],
     'agy-switcher:run': runAgySwitcher
   };
   const channels = new Set([...readFileSync(preload, 'utf8').matchAll(/ipcRenderer\.invoke\('([^']+)'/g)].map(match => match[1]));
@@ -133,60 +118,54 @@ async function smoke() {
     await js('(element => { element.focus({ preventScroll: true }); element.click(); })(' + find(selector) + ')');
   };
   const button = action => '#agySwitcherPanel [data-agy-action="' + action + '"]';
-  const slot = id => '.slot-row[data-slot-id="oauth-' + id + '"]';
-  const active = id => slot(id) + ' .slot-current-label';
-  const switchButton = id => slot(id) + ' .slot-inline-action';
-  const dialog = '#agySwitcherPanel dialog[open]';
-
-  async function saveSession(account) {
-    await click(button('capture'));
-    assert.equal(await js('Boolean(' + find(dialog) + ')'), false, 'capture opens no dialog');
-    await waitFor('Boolean(' + find(button('rename') + '[data-agy-id="' + account.id + '"]') + ')', 'saved session for ' + account.id);
-    assert.equal(await js('Boolean(' + find(dialog) + ')'), false, 'capture leaves no dialog open');
-  }
+  const switchFor = id => button('switch') + '[data-agy-id="' + id + '"]';
 
   await waitFor('state.stats?.periods?.today?.totalTokens === 42', 'app initialization');
   await click('#settingsButton');
   await click('[data-settings-section="limits"]');
   await click('.limit-provider-row[data-provider="antigravity"] .limit-provider-main');
-  await waitFor(available(button('capture')), 'AGY management actions');
-  assert.equal(await js(available(switchButton('beta'))), false, 'switch requires a saved session');
-  assert.equal(await js('Boolean(' + find(button('import')) + ')'), false, 'AGY has no import action');
+  await waitFor('document.querySelectorAll("#agySwitcherPanel .agy-session-row").length === 9', '9 Orca account rows');
 
-  await saveSession(fakeAccounts[0]);
-  activeEmail = fakeAccounts[1].email; // Model a native sign-in while Settings still displays the first account.
-  assert.equal(await js(available(active('alpha'))), true);
-  await saveSession(fakeAccounts[1]);
-  await waitFor(available(active('beta')) + ' && ' + available(switchButton('alpha')), 'second native sign-in');
-  assert.deepEqual(commands.filter(call => call.command === 'capture').map(call => call.input), [{}, {}]);
-  assert.deepEqual(savedAccounts.map(account => account.email), fakeAccounts.map(account => account.email));
-  assert.doesNotMatch(await js(find('#agySwitcherPanel') + '.textContent'), /Google AI Pro|Google AI Ultra/);
-  assert.equal(await js('document.querySelectorAll("#antigravityAccountList .slot-row").length'), 2);
-  assert.equal(await js('document.querySelectorAll("#agySwitcherPanel .agy-session-row").length'), 2);
-  assert.equal(await js('(() => { const panel = document.querySelector("#agySwitcherPanel"); return panel.scrollWidth <= panel.clientWidth + 1; })()'), true, 'AGY panel fits the widget');
+  for (const removed of ['capture', 'rename', 'quota', 'clearQuota', 'remove', 'import']) {
+    assert.equal(await js('Boolean(' + find(button(removed)) + ')'), false, 'no leftover ' + removed + ' control');
+  }
+  assert.equal(await js('Boolean(' + find('#agySwitcherPanel dialog') + ')'), false, 'no confirmation dialog');
+  assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 8);
+  assert.equal(await js('Boolean(' + find(switchFor(fakeAccounts[0].id)) + ')'), false);
+  assert.equal(await js(available(switchFor(fakeAccounts[1].id))), true);
 
-  await click(switchButton('alpha'));
-  await waitFor('Boolean(' + find(dialog) + '?.textContent?.includes("agy.exe"))', 'process warning');
-  assert.equal(await js('document.activeElement === ' + find(button('cancel'))), true, 'process warning initially focuses Cancel');
-  await click(button('cancel'));
-  await waitFor('!' + find(dialog), 'confirmation dismissed');
-  assert.equal(commands.filter(call => call.command === 'switch').length, 1);
-  assert.equal(activeEmail, fakeAccounts[1].email);
-  assert.equal(await js(available(active('beta'))), true);
+  const layout = await js(`(() => {
+    const panel = document.querySelector('#agySwitcherPanel');
+    const panelRect = panel.getBoundingClientRect();
+    const rows = Array.from(panel.querySelectorAll('.agy-session-row'));
+    const clipped = rows.filter(row => {
+      const r = row.getBoundingClientRect();
+      return r.height <= 0 || r.right > panelRect.right + 1 || row.scrollWidth > row.clientWidth + 1;
+    }).length;
+    return { rowCount: rows.length, scrollWidth: panel.scrollWidth, clientWidth: panel.clientWidth, clipped };
+  })()`);
+  assert.equal(layout.rowCount, 9);
+  assert.equal(layout.scrollWidth <= layout.clientWidth + 1, true, 'AGY panel fits horizontally');
+  assert.equal(layout.clipped, 0, 'no Orca account rows are clipped');
 
-  await click(switchButton('alpha'));
-  await waitFor('Boolean(' + find(dialog) + ')', 'second process warning');
-  await pause(400);
-  await click(button('confirm'));
-  await waitFor(available(active('alpha')), 'switched to the first account');
-  assert.equal(activeEmail, fakeAccounts[0].email);
-  await click(switchButton('beta'));
-  await waitFor(available(active('beta')), 'switched back to the second account');
-  assert.deepEqual(commands.filter(call => call.command === 'switch').map(call => call.input.id), ['alpha', 'alpha', 'alpha', 'beta']);
-  assert.equal(activeEmail, fakeAccounts[1].email);
+  // Direct switch with no confirmation dialog.
+  await click(switchFor(fakeAccounts[1].id));
+  await waitFor('!' + find(switchFor(fakeAccounts[1].id)) + ' && ' + available(switchFor(fakeAccounts[0].id)), 'second account active');
+  assert.equal(activeId, fakeAccounts[1].id);
+  assert.match(await js(find('#agySwitcherPanel') + '.textContent'), /Existing sessions keep their account/);
+
+  orcaMode = 'stopped';
+  await click(button('refresh'));
+  await waitFor(find('#agySwitcherPanel') + '.textContent.includes("Orca is not running")', 'Orca unavailable message');
+  assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 0);
+
+  orcaMode = 'notInstalled';
+  await click(button('refresh'));
+  await waitFor(find('#agySwitcherPanel') + '.hidden === true', 'AGY panel hidden when Orca not installed');
+
   assert.deepEqual(errors, [], 'unexpected renderer console errors');
   win.destroy();
-  console.log('PASS AGY one-click capture without refresh or a dialog, process-warning cancel and confirm, switching both directions, and panel fit');
+  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, direct switch without dialog, Orca unavailable, Orca not installed)');
 }
 
 const deadline = setTimeout(() => {

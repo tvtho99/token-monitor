@@ -607,21 +607,34 @@
       const managed = managedAccounts.find((entry) => (
         entry?.enabled !== false && accountIdentity?.codexAccountMatchesProvider?.(entry, account.record)
       )) || null;
-      const active = id === 'codex' && options.activeCodexAccountId
+      const active = id === 'codex' && options.codexSwitchPending && options.activeCodexAccountId
         ? managed?.id === options.activeCodexAccountId
-        : Boolean(live && (
-          (live.accountKey && live.accountKey === account.record.accountKey)
-          || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
-        ));
+        : id === 'codex' && options.activeCodexAccountKey
+          ? account.record.accountKey === options.activeCodexAccountKey
+          : id === 'claude' && options.activeClaudeAccountKey
+            ? account.record.accountKey === options.activeClaudeAccountKey
+            : id === 'codex' && options.activeCodexAccountId
+              ? managed?.id === options.activeCodexAccountId
+              : Boolean(live && (
+                (live.accountKey && live.accountKey === account.record.accountKey)
+                || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
+              ));
+      const orcaOnlySwitchId = id === 'codex' && !managed
+        && options.orcaCliAvailable !== false
+        && account.record.sourceDetail === 'orca'
+        && account.record.accountKey
+        && accountIdentity?.localHasOrcaCodexAccount?.(options.stats, options.localDeviceId, account.record.accountKey)
+        ? `orca-codex:${account.record.accountKey}`
+        : '';
       const switchable = (grouped ? !active : true)
-        ? managed
-        : null;
+        ? (managed ? String(managed.id || '') : orcaOnlySwitchId)
+        : '';
       return {
         ...account,
         summary: {
           ...account.summary,
           active,
-          switchAccountId: switchable ? String(switchable.id || '') : ''
+          switchAccountId: switchable
         }
       };
     });
@@ -660,7 +673,7 @@
         tightestRetained = account;
       }
     }
-    const activeHeadline = id === 'codex' && options.accountMode !== 'lowest'
+    const activeHeadline = (id === 'codex' || id === 'claude') && options.accountMode !== 'lowest'
       ? projected.find((account) => account.summary.active
         && (account.summary.headlineRemaining !== null || account.summary.headlineIsMoney)) || null
       : null;
@@ -1001,6 +1014,10 @@
           syncActive: options.syncActive,
           codexManagedAccounts: options.codexManagedAccounts,
           activeCodexAccountId: options.activeCodexAccountId,
+          codexSwitchPending: options.codexSwitchPending,
+          activeCodexAccountKey: options.activeCodexAccountKey,
+          activeClaudeAccountKey: options.activeClaudeAccountKey,
+          orcaCliAvailable: options.orcaCliAvailable,
           activeAgyAccount: options.activeAgyAccount,
           codexResetForecast: options.codexResetForecast
         }));

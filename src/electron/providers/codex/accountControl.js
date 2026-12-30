@@ -77,6 +77,11 @@
     }
 
     function failureMessage(resultOrError) {
+      if (resultOrError?.code) {
+        const key = `limits.codex.orcaSwitchError.${resultOrError.code}`;
+        const translated = translate(key);
+        if (translated && translated !== key) return translated;
+      }
       return resultOrError?.error || resultOrError?.message || translate('limits.codex.switchFailed');
     }
 
@@ -102,6 +107,14 @@
         controlState.error = message;
         options.onSwitchFailure?.(message, accountId);
       } else {
+        if (result.partial && result.orcaWarning) {
+          const key = `limits.codex.orcaPartial.${result.orcaWarning}`;
+          const translated = translate(key);
+          const message = translated && translated !== key ? translated : translate('limits.codex.orcaPartial.default');
+          controlState.errorAccountId = accountId;
+          controlState.error = message;
+          options.onSwitchFailure?.(message, accountId);
+        }
         try {
           await options.onSwitchSuccess?.(result, accountId);
         } catch (error) {

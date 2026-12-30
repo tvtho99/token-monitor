@@ -686,10 +686,61 @@ function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccou
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
-const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
+const { createAgySwitcher } = require('./providers/antigravity/agySwitcher');
+const { createOrcaActiveAccountsOwner, createMatchedOrcaKeysPublisher } = require('./providers/orcaActiveAccounts');
+const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
+const { readOrcaAccountSnapshot, clearOrcaSnapshotCache, findOrcaCliBinary } = require('../shared/orcaAccounts');
+function matchedOrcaActiveKeysForLocal(stats = latestStats) {
+  const orcaCliAvailable = typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false;
+  if (typeof orcaActiveAccountsOwner === 'undefined') {
+    return { codex: null, claude: null, antigravity: null, orcaCliAvailable };
+  }
+  const localDeviceId = settings?.deviceId || '';
+  const device = Array.isArray(stats?.devices)
+    ? stats.devices.find(entry => entry?.deviceId === localDeviceId) || (stats.devices.length === 1 ? stats.devices[0] : null)
+    : null;
+  const localProviders = Array.isArray(device?.limits?.providers)
+    ? device.limits.providers
+    : (Array.isArray(stats?.devices) ? [] : (Array.isArray(stats?.limits?.providers) ? stats.limits.providers : []));
+  return { ...orcaActiveAccountsOwner.getMatchedKeys(localProviders), orcaCliAvailable };
+}
+
+let lastOrcaActiveWebContents = null;
+const orcaMatchedKeysPublisher = createMatchedOrcaKeysPublisher({
+  getMatchedKeys: () => matchedOrcaActiveKeysForLocal(),
+  send: keys => {
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const wc = mainWindow.webContents;
+    if (!wc || wc.isDestroyed?.() || wc.isLoading?.()) return false;
+    lastOrcaActiveWebContents = wc;
+    wc.send('orca:activeAccounts', keys);
+    return true;
+  }
+});
+
+function pushOrcaActiveAccounts(options = {}) {
+  if (typeof orcaMatchedKeysPublisher !== 'function') return false;
+  const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const force = Boolean(options.force || (wc && wc !== lastOrcaActiveWebContents));
+  return orcaMatchedKeysPublisher({ force });
+}
+const orcaActiveAccountsOwner = createOrcaActiveAccountsOwner({
+  isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+  readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+  onChange: () => {
+    pushOrcaActiveAccounts();
+    setImmediate(repaintDockSurfaces);
+  }
+});
+let orcaActivePollTimer = null;
 let activeAgyAccount = null;
 let agyDockPollTimer = null;
 const runAgySwitcher = createAgySwitcher({
+  async readOrcaAccounts({ bypassCache } = {}) {
+    const snapshot = await readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(bypassCache) });
+    return snapshot?.antigravity ?? null;
+  },
+  clearOrcaCache: clearOrcaSnapshotCache,
   onLiveAccount(account) {
     const managed = account && antigravityAccountsForRenderer().find(entry => entry.accountEmail === account.accountEmail);
     const alias = managed?.accountKey && managed.accountKey !== account.accountKey ? managed.accountKey : '';
@@ -708,7 +759,6 @@ const runAgySwitcher = createAgySwitcher({
       return false;
     }
   },
-  storePath: () => path.join(app.getPath('userData'), 'agy-switcher-accounts.json'),
   dockAccountLabel: (account, peers, index) => accountTitleLabel(account, peers, {
     maskEmail: settings?.maskLimitAccountEmails === true, index
   }),
@@ -716,20 +766,6 @@ const runAgySwitcher = createAgySwitcher({
     const service = antigravityAccountService();
     return service.antigravityAccountsForRenderer()
       .filter(account => service.readAntigravityCredential(account.id)?.refreshToken);
-  },
-  async confirmDockSwitch(event, blockers) {
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    if (!parent || parent.isDestroyed()) return false;
-    const locale = trayMenuLocale();
-    const options = dockSwitchPrompt((key, values) => translate(locale, key, values), blockers);
-    const { response } = await dialog.showMessageBox(parent, options);
-    return response === 1;
-  },
-  runHelper(request) {
-    const helperDirectory = app.isPackaged
-      ? path.join(process.resourcesPath, 'windows-agy')
-      : path.join(__dirname, '..', '..', 'build', 'windows-agy');
-    return runAgySwitcherHelper(path.join(helperDirectory, 'TokenMonitor.AgySwitcher.exe'), request);
   }
 });
 
@@ -1082,30 +1118,82 @@ function pushCodexActiveAccountToRenderer(account) {
 // Every surface reaches the same credential-swap lane. The renderer-level
 // locks keep each button tidy; this process-wide guard prevents two windows or
 // the tray from writing the live auth file at the same time.
+let codexSwitchLaneBusy = false;
 async function switchCodexSystemAccount(id) {
-  return codexAccountService().switchSystemAccount(id, async result => {
-    if (result?.ok) {
-      // Publish the optimistic selection from the shared lane so the App,
-      // Edge Dock and tray agree immediately regardless of which one initiated
-      // the switch. Quota data catches up through one targeted refresh below.
-      codexPresentationActiveAccountId = result.activeAccountId || id;
-      codexPresentationPendingAccountId = codexPresentationActiveAccountId;
-      codexPresentationPendingSince = Date.now();
-      pushCodexActiveAccountToRenderer(result.activeAccount);
-      pushSettingsToRenderer();
-      if (latestStats) refreshLimitStatsPresentation();
-      void refreshCodexManagedAccountLimits(id, 'system-account-switch')
-        .then((refreshResult) => {
-          if (!refreshResult?.ok) {
-            console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
-          }
-          if (latestStats) refreshLimitStatsPresentation();
-        })
-        .catch((error) => {
-          console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
-        });
+  if (typeof id === 'string' && id.startsWith('orca-codex:')) {
+    if (codexSwitchLaneBusy) return { ok: false, error: 'A Codex account switch is already in progress.' };
+    codexSwitchLaneBusy = true;
+    try {
+      const targetKey = id.slice('orca-codex:'.length);
+      const result = await switchOrcaOnlyCodexAccount(targetKey, {
+        isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+        readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+        clearCache: clearOrcaSnapshotCache,
+        onSnapshot: snapshot => {
+          if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
+        }
+      });
+      if (result?.ok) {
+        codexPresentationActiveAccountId = id;
+        codexPresentationPendingAccountId = '';
+        codexPresentationPendingSince = 0;
+        pushCodexActiveAccountToRenderer({ id, email: '', accountKey: targetKey, accountLabel: '' });
+        if (latestStats) refreshLimitStatsPresentation();
+        setImmediate(repaintDockSurfaces);
+      }
+      return result;
+    } finally {
+      codexSwitchLaneBusy = false;
     }
-  });
+  }
+  if (codexSwitchLaneBusy) return { ok: false, error: 'A Codex account switch is already in progress.' };
+  codexSwitchLaneBusy = true;
+  let orcaPartialWarning = '';
+  try {
+    const switchResult = await codexAccountService().switchSystemAccount(id, async result => {
+      if (result?.ok) {
+        // Publish the optimistic selection from the shared lane so the App,
+        // Edge Dock and tray agree immediately regardless of which one initiated
+        // the switch. Quota data catches up through one targeted refresh below.
+        codexPresentationActiveAccountId = result.activeAccountId || id;
+        codexPresentationPendingAccountId = codexPresentationActiveAccountId;
+        codexPresentationPendingSince = Date.now();
+        pushCodexActiveAccountToRenderer(result.activeAccount);
+        pushSettingsToRenderer();
+        if (latestStats) refreshLimitStatsPresentation();
+        void refreshCodexManagedAccountLimits(id, 'system-account-switch')
+          .then((refreshResult) => {
+            if (!refreshResult?.ok) {
+              console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
+            }
+            if (latestStats) refreshLimitStatsPresentation();
+          })
+          .catch((error) => {
+            console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
+          });
+        const orcaSync = await syncCodexSelectionToOrca(result.activeAccount, {
+          isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+          readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+          clearCache: clearOrcaSnapshotCache,
+          onSnapshot: snapshot => {
+            if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
+            // Orca re-read after switch is authoritative: clear pending state so later Orca changes apply immediately.
+            codexPresentationPendingAccountId = '';
+            codexPresentationPendingSince = 0;
+          }
+        });
+        if (orcaSync.status === 'partial') {
+          orcaPartialWarning = orcaSync.code || 'default';
+        }
+      }
+    });
+    if (switchResult?.ok && orcaPartialWarning) {
+      return { ...switchResult, partial: true, orcaWarning: orcaPartialWarning };
+    }
+    return switchResult;
+  } finally {
+    codexSwitchLaneBusy = false;
+  }
 }
 
 // The Edge Dock uses the same shared switch lane as the App and tray. That lane
@@ -4060,6 +4148,9 @@ function sendPush(payload, options = {}) {
   } else {
     deliverStatsPush(delivery);
   }
+  if (payload?.data?.stats && typeof pushOrcaActiveAccounts === 'function') {
+    pushOrcaActiveAccounts();
+  }
   if (payload?.data?.stats) {
     const nextHistoryRevision = statsHistoryRevision(payload.data.stats);
     if (nextHistoryRevision !== previousHistoryRevision && dashboardWindow && !dashboardWindow.isDestroyed()) {
@@ -4881,10 +4972,30 @@ function notchDataFor(visibleStats, cells, buildCells) {
   }
   const codexManagedAccounts = codexAccountsForRenderer();
   const activeCodexAccountId = codexPresentationPendingAccountId || codexPresentationActiveAccountId;
+  const matchedOrcaKeys = typeof matchedOrcaActiveKeysForLocal === 'function'
+    ? matchedOrcaActiveKeysForLocal(visibleStats)
+    : { codex: null, claude: null, antigravity: null };
+  const notchCodexKey = (codexPresentationPendingAccountId
+    ? codexManagedAccounts.find((account) => account.id === codexPresentationPendingAccountId)?.accountKey
+    : null)
+    || matchedOrcaKeys.codex
+    || codexManagedAccounts.find((account) => account.id === activeCodexAccountId)?.accountKey;
   return buildNotchData(visibleStats, cells, settings, {
     ...compactTokenDisplayOptions(), currency: normalizeCurrency(settings.currency), liveTokenRates, buildCells,
-    activeAccountKeys: { codex: codexManagedAccounts.find((account) => account.id === activeCodexAccountId)?.accountKey },
-    cellOptions: { codexManagedAccounts, activeCodexAccountId, localDeviceId: settings.deviceId, syncActive: syncProvenanceActive() }
+    activeAccountKeys: {
+      ...(notchCodexKey ? { codex: notchCodexKey } : {}),
+      ...(matchedOrcaKeys.claude ? { claude: matchedOrcaKeys.claude } : {})
+    },
+    cellOptions: {
+      codexManagedAccounts,
+      activeCodexAccountId,
+      codexSwitchPending: Boolean(codexPresentationPendingAccountId),
+      activeCodexAccountKey: matchedOrcaKeys.codex || undefined,
+      activeClaudeAccountKey: matchedOrcaKeys.claude || undefined,
+      orcaCliAvailable: matchedOrcaKeys.orcaCliAvailable,
+      localDeviceId: settings.deviceId,
+      syncActive: syncProvenanceActive()
+    }
   });
 }
 
@@ -5354,7 +5465,11 @@ function createDockProjection(visibleStats) {
     limitProviderHiddenItems: settings?.limitProviderHiddenItems,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
-    activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' ? activeAgyAccount : undefined,
+    codexSwitchPending: Boolean(codexPresentationPendingAccountId),
+    activeCodexAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).codex) || undefined,
+    activeClaudeAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).claude) || undefined,
+    orcaCliAvailable: typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false,
+    activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' && activeAgyAccount ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
     limitProviderOrder: settings?.limitProviderOrder,
@@ -5379,7 +5494,30 @@ function updateEdgeDockCells(visibleStats, options) {
   dockSessionExpiry.schedule(projectedAt, { dock: dockCells, notch });
 }
 
+function syncOrcaActivePolling(cells) {
+  if (typeof orcaActiveAccountsOwner === 'undefined') return;
+  const hasVisibleWindow = typeof mainWindow !== 'undefined' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  const notchRunning = typeof notchController !== 'undefined' && notchController?.isRunning?.();
+  const trayNeedsActive = settings?.trayContent === 'custom' && typeof trayLayoutApi !== 'undefined' && trayLayoutApi.usesLimits?.(settings?.trayCustomLayout);
+  const needsOrca = settings?.orcaAccountSyncEnabled !== false && Boolean(
+    cells?.some(cell => cell.kind === 'provider' && ['codex', 'claude', 'antigravity'].includes(cell.provider))
+    || hasVisibleWindow
+    || notchRunning
+    || trayNeedsActive
+  );
+  if (!needsOrca) {
+    clearInterval(orcaActivePollTimer);
+    orcaActivePollTimer = null;
+    if (settings?.orcaAccountSyncEnabled === false) orcaActiveAccountsOwner.clear();
+    return;
+  }
+  if (orcaActivePollTimer) return;
+  orcaActivePollTimer = setInterval(() => { void orcaActiveAccountsOwner.refresh(); }, 15_000).unref();
+  void orcaActiveAccountsOwner.refresh();
+}
+
 function syncAgyDockPolling(cells) {
+  if (typeof syncOrcaActivePolling === 'function') syncOrcaActivePolling(cells);
   if (process.platform !== 'win32') return;
   if (!cells?.some(cell => cell.kind === 'provider' && cell.provider === 'antigravity')) {
     clearInterval(agyDockPollTimer);
@@ -5549,6 +5687,7 @@ function refreshLimitStatsPresentation({ dockSynced = false } = {}) {
   if (!latestStats) return;
   const visibleStats = electronPresentationStats(latestStats);
   migrateCodexAdditionalLimits(visibleStats);
+  if (typeof pushOrcaActiveAccounts === 'function') pushOrcaActiveAccounts();
   scheduleMacWidgetSnapshot(visibleStats, captureMacWidgetProducerOwner());
   if (!dockSynced) repaintDockSurfaces();
   updateTrayDisplay();
@@ -5809,18 +5948,55 @@ const widgetInvites = createWidgetInvites({
 });
 
 function enabledTrayCodexAccounts() {
-  return sortCodexAccountsForDisplay(
-    codexAccountsForRenderer().filter((account) => account.enabled !== false)
-  );
+  const managed = codexAccountsForRenderer().filter((account) => account.enabled !== false);
+  const orcaCliAvailable = typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false;
+  if (!orcaCliAvailable) return sortCodexAccountsForDisplay(managed);
+  const localDeviceId = settings?.deviceId || '';
+  const device = Array.isArray(latestStats?.devices)
+    ? latestStats.devices.find(entry => entry?.deviceId === localDeviceId) || (latestStats.devices.length === 1 ? latestStats.devices[0] : null)
+    : null;
+  const localProviders = Array.isArray(device?.limits?.providers)
+    ? device.limits.providers
+    : (Array.isArray(latestStats?.devices)
+      ? []
+      : (Array.isArray(latestStats?.limits?.providers)
+        ? latestStats.limits.providers.filter(row => !row?.sourceDeviceId || row.sourceDeviceId === localDeviceId)
+        : []));
+  const orcaOnly = [];
+  for (const row of localProviders) {
+    if (row?.provider !== 'codex' || row.sourceDetail !== 'orca' || !row.accountKey) continue;
+    if (managed.some(entry => entry.accountKey === row.accountKey)) continue;
+    if (orcaOnly.some(entry => entry.accountKey === row.accountKey)) continue;
+    orcaOnly.push({
+      id: `orca-codex:${row.accountKey}`,
+      accountKey: row.accountKey,
+      accountEmail: row.accountEmail || '',
+      accountName: row.accountLabel || row.accountEmail || '',
+      enabled: true,
+      source: 'orca'
+    });
+  }
+  return sortCodexAccountsForDisplay([...managed, ...orcaOnly]);
 }
 
 function syncCodexPresentationActiveAccount() {
   const accounts = enabledTrayCodexAccounts();
   const localDeviceId = settings?.deviceId || '';
+  const orcaCodexKey = typeof matchedOrcaActiveKeysForLocal === 'function' ? matchedOrcaActiveKeysForLocal().codex : null;
+  const orcaMatchedId = orcaCodexKey
+    ? (codexAccountIdForProvider(accounts, { provider: 'codex', accountKey: orcaCodexKey })
+      || (accounts.some(entry => entry.id === `orca-codex:${orcaCodexKey}`) ? `orca-codex:${orcaCodexKey}` : ''))
+    : '';
+  if (orcaMatchedId && !codexSwitchLaneBusy) {
+    codexPresentationActiveAccountId = orcaMatchedId;
+    codexPresentationPendingAccountId = '';
+    codexPresentationPendingSince = 0;
+    return;
+  }
   const liveProvider = localLiveCodexProvider(latestStats, localDeviceId);
   const selection = reconcileCodexAccountSelection({
-    detectedAccountId: codexAccountIdForProvider(accounts, liveProvider),
-    detectedAt: liveProvider?.updatedAt,
+    detectedAccountId: orcaMatchedId || codexAccountIdForProvider(accounts, liveProvider),
+    detectedAt: orcaMatchedId ? undefined : liveProvider?.updatedAt,
     pendingAccountId: codexPresentationPendingAccountId,
     pendingSince: codexPresentationPendingSince
   });
@@ -5861,6 +6037,16 @@ function showTrayRefreshError(error) {
   }
 }
 
+function showTrayCodexOrcaPartial(body) {
+  const locale = trayMenuLocale();
+  const title = translate(locale, 'trayMenu.codexOrcaPartialTitle');
+  if (Notification.isSupported()) {
+    new Notification({ title, body: String(body || '') }).show();
+  } else {
+    dialog.showMessageBox({ type: 'warning', title, message: title, detail: String(body || '') });
+  }
+}
+
 async function switchCodexAccountFromTray(accountId) {
   if (trayCodexSwitchInFlight || !accountId) return;
   const currentId = codexPresentationPendingAccountId || codexPresentationActiveAccountId;
@@ -5872,8 +6058,18 @@ async function switchCodexAccountFromTray(accountId) {
       try {
         const result = await switchCodexSystemAccount(accountId);
         if (!result?.ok) {
-          showTrayCodexSwitchError(result?.error);
+          const locale = trayMenuLocale();
+          const codeKey = result?.code ? `limits.codex.orcaSwitchError.${result.code}` : '';
+          const translated = codeKey ? translate(locale, codeKey) : '';
+          showTrayCodexSwitchError(translated && translated !== codeKey ? translated : result?.error);
           return;
+        }
+        if (result?.partial && result?.orcaWarning) {
+          const locale = trayMenuLocale();
+          const key = `limits.codex.orcaPartial.${result.orcaWarning}`;
+          const translated = translate(locale, key);
+          const body = translated && translated !== key ? translated : translate(locale, 'limits.codex.orcaPartial.default');
+          showTrayCodexOrcaPartial(body);
         }
       } catch (error) {
         showTrayCodexSwitchError(error?.message || error);
@@ -8713,6 +8909,10 @@ app.whenReady().then(() => {
       return result;
     });
   }
+  ipcMain.handle('orca:getActiveAccounts', () => {
+    void orcaActiveAccountsOwner.refresh();
+    return matchedOrcaActiveKeysForLocal();
+  });
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());
   ipcMain.handle('workbuddy:addAccount', (event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm, {

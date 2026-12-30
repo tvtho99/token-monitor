@@ -554,7 +554,7 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
 .edge-dock-card-status { color: var(--muted); font-size: 10.5px; flex: 0 0 auto; }
 
 .edge-dock-root:not([data-agy-detail]) .edge-dock-agy-control > :is(.limit-live-badge, .limit-account-active-popover, .limit-account-switch-popover),
-.edge-dock-root:not([data-agy-detail]) :is(.edge-dock-agy-not-saved, .edge-dock-agy-message) {
+.edge-dock-root:not([data-agy-detail]) .edge-dock-agy-message {
   visibility: hidden;
 }
 .edge-dock-agy-control .limit-account-switch-button[aria-disabled="true"] {
@@ -563,7 +563,6 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
 }
 .edge-dock-agy-message:empty { display: none; }
 .edge-dock-agy-message { margin: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
-.edge-dock-agy-not-saved { flex: 0 0 auto; font-size: 10px; color: var(--muted); }
 
 .edge-dock-accounts {
   display: flex;
