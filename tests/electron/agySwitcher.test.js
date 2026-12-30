@@ -260,3 +260,85 @@ test('overlapping operations return busy and stale frame cannot switch', async (
   assert.deepEqual(await pending, { ok: false, code: 'orcaSwitchFailed' });
   assert.deepEqual(await run({ sender, senderFrame: {} }, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'forbidden' });
 });
+
+test('matches active account by Orca id when two accounts share an email', async () => {
+  const dockFrame = {};
+  const dockSender = { mainFrame: dockFrame };
+  const dockEvent = { sender: dockSender, senderFrame: dockFrame };
+  const shared = {
+    accounts: [
+      { id: ORCA_UUID_A, email: 'shared@example.test' },
+      { id: ORCA_UUID_B, email: 'shared@example.test' }
+    ],
+    activeAccountId: ORCA_UUID_B,
+    currentAccount: { email: 'shared@example.test', identityKnown: true }
+  };
+  const run = setup(undefined, {
+    allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
+    readOrcaAccounts: async () => shared
+  });
+
+  const settingsStatus = await run(event, 'status');
+  assert.equal(settingsStatus.activeAccountId, ORCA_ID_B);
+  const dockStatus = await run(dockEvent, 'status', {}, 'dock');
+  assert.deepEqual(dockStatus.accounts.map(account => ({ id: account.id, active: account.active })), [
+    { id: ORCA_ID_A, active: false },
+    { id: ORCA_ID_B, active: true }
+  ]);
+});
+
+test('passes full displayed Orca accounts as peers so colliding masked emails get distinct labels', async () => {
+  const { accountTitleLabel } = require('../../src/electron/renderer/accountIdentity');
+  const dockFrame = {};
+  const dockSender = { mainFrame: dockFrame };
+  const dockEvent = { sender: dockSender, senderFrame: dockFrame };
+  const colliding = {
+    accounts: [
+      { id: ORCA_UUID_A, email: 'alice1@example.test' },
+      { id: ORCA_UUID_B, email: 'alice2@example.test' }
+    ],
+    activeAccountId: ORCA_UUID_A,
+    currentAccount: { email: 'alice1@example.test', identityKnown: true }
+  };
+  const run = setup(undefined, {
+    allowSender: (candidate, surface) => surface === 'dock' ? candidate === dockEvent : candidate === event,
+    oauthAccounts: () => [],
+    readOrcaAccounts: async () => colliding,
+    dockAccountLabel: (account, peers, index) => accountTitleLabel(account, peers, { maskEmail: true, index })
+  });
+
+  const dockStatus = await run(dockEvent, 'status', {}, 'dock');
+  assert.equal(dockStatus.accounts.length, 2);
+  assert.notEqual(dockStatus.accounts[0].accountDisplayName, dockStatus.accounts[1].accountDisplayName);
+});
+
+test('re-reads Orca and publishes real live account after a non-timeout select failure', async () => {
+  const liveAccounts = [];
+  let activeId = ORCA_UUID_A;
+  let activeEmail = 'a@example.test';
+  let readCount = 0;
+  let failReadAfter = false;
+  const run = setup(undefined, {
+    readOrcaAccounts: async () => {
+      readCount++;
+      if (failReadAfter && readCount > 1) return null;
+      return orcaSnapshot({ activeAccountId: activeId, currentEmail: activeEmail });
+    },
+    selectOrcaAccount: async uuid => {
+      // Simulate Orca writing the credential then failing its own verification.
+      activeId = uuid;
+      activeEmail = 'b@example.test';
+      return { ok: false, code: 'orcaSwitchFailed', timedOut: false };
+    },
+    onLiveAccount: account => liveAccounts.push(account)
+  });
+
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'orcaSwitchFailed' });
+  assert.equal(readCount, 2);
+  assert.equal(liveAccounts.at(-1)?.accountEmail, 'b@example.test');
+
+  readCount = 0;
+  failReadAfter = true;
+  assert.deepEqual(await run(event, 'switch', { id: ORCA_ID_B }), { ok: false, code: 'orcaSwitchFailed' });
+  assert.equal(liveAccounts.at(-1), null);
+});

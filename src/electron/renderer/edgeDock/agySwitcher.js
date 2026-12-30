@@ -126,14 +126,22 @@
   }
 
   function matchAccount(record) {
-    return accounts.find(account => sameAccount(account, record));
+    if (record?.id) {
+      const byId = accounts.find(account => account.id === record.id);
+      if (byId) return byId;
+    }
+    const matches = accounts.filter(account => sameAccount(account, record));
+    return matches.length === 1 ? matches[0] : null;
   }
 
   function addMissingAccounts(records, hiddenAccounts) {
     const hidden = new Set(hiddenAccounts);
     for (const account of accounts) {
       if (hidden.has(account.accountKey) || account.accountKeyAliases?.some(key => hidden.has(key))) continue;
-      if (!records.some(record => sameAccount(account, record))) records.push(account);
+      const present = account.id
+        ? records.some(record => record.id === account.id)
+        : records.some(record => sameAccount(account, record));
+      if (!present) records.push(account);
     }
   }
 

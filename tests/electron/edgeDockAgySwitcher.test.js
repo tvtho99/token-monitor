@@ -213,3 +213,12 @@ test('marks switching/error row zones, stops click propagation, and defers rende
   controller.setVisit(null, false);
   assert.equal(controller.deferRender(container), false);
 });
+
+test('keeps distinct Orca accounts sharing an email separate and matches by id', async () => {
+  const sharedA = { accountKey: 'key-shared', id: 'orca-11111111-1111-4111-8111-111111111111', accountDisplayName: 'Shared A', active: false };
+  const sharedB = { accountKey: 'key-shared', id: 'orca-22222222-2222-4222-8222-222222222222', accountDisplayName: 'Shared B', active: true };
+  const view = fixture({ statusReply: () => ({ ok: true, accounts: [sharedA, sharedB] }) });
+  await view.visit('antigravity:1');
+  assert.equal(view.action('switch', sharedA.id)?.dataset.agyId, sharedA.id);
+  assert.equal(view.action('switch', sharedB.id), undefined);
+});

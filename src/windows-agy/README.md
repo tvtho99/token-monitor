@@ -1,10 +1,12 @@
+# Windows AGY process guard helper
 
-# Windows AGY account switcher
+The native Windows helper supports Antigravity account switching through Orca. It accepts a single JSON command on stdin and writes a single JSON response on stdout:
 
-The C core and its tests come from AGY Switcher revision `bca7758`. The fork uses its own metadata file and Windows Credential Manager namespace. Sign in to each account in Antigravity Desktop or agy, then select Save current session in Token Monitor to acknowledge ownership and save the active session. Its email must match a configured Token Monitor OAuth account. New snapshots use the email for display and leave the plan unspecified.
+- `stopBlockers`: scans running `agy` and `Antigravity` executables under the standard per-user installation paths (`%LOCALAPPDATA%\agy\bin` and `%LOCALAPPDATA%\Programs\Antigravity`). When `approvedBlockers` is omitted, it reports running processes so Token Monitor can ask for confirmation. When `approvedBlockers` is supplied, it verifies each process's PID, name, executable path, and start time before terminating only the approved processes and re-scanning.
 
-The executable speaks JSON on stdin/stdout. Snapshot bytes stay in native memory and Windows Credential Manager. The process guard checks agy and Antigravity executables at the standard per-user installation paths. Close those tools before switching, including any copies installed elsewhere.
+The helper fails closed if `%LOCALAPPDATA%` cannot be resolved or if any process scan fails. It does not read or write Windows Credential Manager or any local account store; Orca owns account storage and switching.
 
-A failed rollback preserves the `token-monitor:agy:__backup__` entry and blocks another switch. Preserve that entry until the previous session has been recovered or the intended account has been signed in again and verified. An empty entry records that the previous state had no active login.
+From the worktree on Windows with MinGW-w64 available:
 
-From the worktree on Windows with MinGW-w64 available, run `pwsh -File src/windows-agy/tests/run.ps1`. The suite uses fake credentials and temporary metadata, with one Windows Credential Manager integration test scoped to disposable test names.
+- Run native checks: `pwsh -NoProfile -File src/windows-agy/tests/run.ps1` (uses fake scan/stop callbacks and nonexistent install paths).
+- Build the helper: `npm run build:windows-agy` (produces `build/windows-agy/TokenMonitor.AgySwitcher.exe`).

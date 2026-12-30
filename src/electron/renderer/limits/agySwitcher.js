@@ -60,8 +60,23 @@
     let rowSignature = '';
     const mask = value => getSettings()?.maskLimitAccountEmails === true ? identity.maskEmailAddress(value) : value;
     const liveKey = () => emailKey(state?.liveEmail);
-    const isActive = email => Boolean(liveKey() && emailKey(email) === liveKey());
-    const findAccount = email => state?.accounts.find(account => emailKey(account.email) === emailKey(email));
+    const activeId = () => typeof state?.activeAccountId === 'string' && state.activeAccountId ? state.activeAccountId : '';
+    const isActiveAccount = account => {
+      if (!account) return false;
+      if (activeId()) return account.id === activeId();
+      return Boolean(liveKey() && emailKey(account.email) === liveKey());
+    };
+    const findAccount = account => {
+      const list = state?.accounts || [];
+      if (account?.id) {
+        const byId = list.find(entry => entry.id === account.id);
+        if (byId) return byId;
+      }
+      const email = emailKey(account?.accountEmail || account?.email);
+      if (!email) return null;
+      const matches = list.filter(entry => emailKey(entry.email) === email);
+      return matches.length === 1 ? matches[0] : null;
+    };
 
     function render() {
       if (!isVisible()) return;
@@ -80,7 +95,7 @@
       notice.hidden = !notice.textContent;
 
       const accounts = state?.accounts || [];
-      const active = liveKey();
+      const active = activeId() || liveKey();
       const pendingRows = Boolean(pending);
       const signature = JSON.stringify([accounts, active, pendingRows, getLocale(), getSettings()?.maskLimitAccountEmails]);
       if (signature !== rowSignature) {
@@ -100,10 +115,10 @@
       const meta = [
         mask(account.label) !== mask(account.email) ? mask(account.email) : '',
         t('settings.limits.sources.orca'),
-        isActive(account.email) ? tr('active') : ''
+        isActiveAccount(account) ? tr('active') : ''
       ];
       const detail = make('p', 'settings-note', meta.filter(Boolean).join(' · '));
-      if (!isActive(account.email)) {
+      if (!isActiveAccount(account)) {
         const controls = make('div', 'settings-actions');
         const switchBtn = button('switch', () => switchTo(account), account.id);
         switchBtn.textContent = tr('switchShort');
@@ -247,10 +262,10 @@
 
     function inlineAction(account, name) {
       const email = account.accountEmail || account.email;
-      if (!state || !email || account.source === 'remote') return null;
-      const target = findAccount(email);
+      if (!state || (!email && !account.id) || account.source === 'remote') return null;
+      const target = findAccount(account);
       if (!target) return null;
-      if (isActive(email)) return { current: true, label: tr('active') };
+      if (isActiveAccount(target)) return { current: true, label: tr('active') };
       const label = tr('switch');
       return {
         label, ariaLabel: tr('rowAction', { action: label, name }),

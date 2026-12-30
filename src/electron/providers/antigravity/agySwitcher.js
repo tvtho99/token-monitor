@@ -153,24 +153,37 @@ function createAgySwitcher({
   }
 
   function projectDockResponse(orca, linked, liveEmail) {
-    const peers = [...linked.values()];
+    const peers = orca.accounts.map(entry => {
+      const matched = linked.get(entry.email);
+      return matched || { provider: 'antigravity', accountKey: accountKey(entry.email), accountEmail: entry.email, accountName: '' };
+    });
     const rows = orca.accounts.map((entry, index) => {
       const canonicalKey = accountKey(entry.email);
       const matched = linked.get(entry.email);
+      const isActive = orca.activeAccountId
+        ? entry.uuid === orca.activeAccountId
+        : Boolean(liveEmail && entry.email === liveEmail);
       return {
         accountKey: matched?.accountKey || canonicalKey,
         ...(matched?.accountKey && matched.accountKey !== canonicalKey ? { accountKeyAliases: [canonicalKey] } : {}),
-        accountDisplayName: dockAccountLabel(matched || { accountEmail: entry.email, accountName: '' }, peers, index),
+        accountDisplayName: dockAccountLabel(peers[index], peers, index),
         id: entry.id,
         source: 'orca',
-        active: entry.email === liveEmail
+        active: isActive
       };
     });
     return { ok: true, accounts: rows };
   }
 
   function formatStatusResponse(orca, liveEmail, linked, event, surface) {
-    if (surface !== 'dock') return { ok: true, accounts: orcaAccountsForRenderer(orca), liveEmail };
+    if (surface !== 'dock') {
+      return {
+        ok: true,
+        accounts: orcaAccountsForRenderer(orca),
+        liveEmail,
+        activeAccountId: orca.activeAccountId ? ORCA_ID_PREFIX + orca.activeAccountId : null
+      };
+    }
     if (!allowSender(event, surface)) return { ok: true, accounts: [] };
     return projectDockResponse(orca, linked, liveEmail);
   }
@@ -235,20 +248,23 @@ function createAgySwitcher({
     }
     clearOrcaCache();
 
-    if (selectResult?.ok !== true && !selectResult?.timedOut) {
-      const code = ORCA_ERRORS.has(selectResult?.code) ? selectResult.code : 'orcaSwitchFailed';
-      return failure(code);
-    }
-
     const after = await readOrca(true);
     if (!after) {
       onLiveAccount(null);
-      return failure(selectResult?.timedOut ? 'orcaTimeout' : 'orcaVerifyFailed');
+      if (selectResult?.ok === true) return failure('orcaVerifyFailed');
+      const code = selectResult?.timedOut ? 'orcaTimeout' : (ORCA_ERRORS.has(selectResult?.code) ? selectResult.code : 'orcaSwitchFailed');
+      return failure(code);
     }
     const liveEmail = publishLiveEmail(after.activeEmail);
-    if (!isOrcaActiveTarget(after, uuid, target.email)) {
-      return failure(selectResult?.timedOut ? 'orcaTimeout' : 'orcaVerifyFailed');
+    const activeMatched = isOrcaActiveTarget(after, uuid, target.email);
+    if (selectResult?.ok !== true) {
+      if (selectResult?.timedOut && activeMatched) {
+        return formatStatusResponse(after, liveEmail, currentLinks(), event, surface);
+      }
+      const code = selectResult?.timedOut ? 'orcaTimeout' : (ORCA_ERRORS.has(selectResult?.code) ? selectResult.code : 'orcaSwitchFailed');
+      return failure(code);
     }
+    if (!activeMatched) return failure('orcaVerifyFailed');
 
     return formatStatusResponse(after, liveEmail, currentLinks(), event, surface);
   }

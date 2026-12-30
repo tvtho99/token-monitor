@@ -92,3 +92,22 @@ test('shows user-facing error and disables switching when Orca is unavailable', 
   assert.match(h.container.textContent, /Orca is not running/);
   assert.equal(Boolean(h.action('switch')), false);
 });
+
+test('uses activeAccountId when two Orca accounts share an email and avoids ambiguous inline action', async () => {
+  const sharedA = { id: 'orca-11111111-1111-4111-8111-111111111111', email: 'shared@example.test', label: 'shared@example.test', source: 'orca' };
+  const sharedB = { id: 'orca-22222222-2222-4222-8222-222222222222', email: 'shared@example.test', label: 'shared@example.test', source: 'orca' };
+  const h = harness(async () => ({
+    ok: true,
+    accounts: [sharedA, sharedB],
+    liveEmail: 'shared@example.test',
+    activeAccountId: sharedB.id
+  }));
+
+  await h.show();
+  assert.equal(Boolean(h.action('switch', sharedA.id)), true);
+  assert.equal(Boolean(h.action('switch', sharedB.id)), false);
+  // Ambiguous email-only lookup returns null; explicit id lookup works.
+  assert.equal(h.switcher.inlineAction({ accountEmail: 'shared@example.test' }, 'Shared'), null);
+  assert.equal(h.switcher.inlineAction({ id: sharedA.id, accountEmail: 'shared@example.test' }, 'Shared A').label, 'Switch account');
+  assert.equal(h.switcher.inlineAction({ id: sharedB.id, accountEmail: 'shared@example.test' }, 'Shared B').current, true);
+});

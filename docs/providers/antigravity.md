@@ -160,7 +160,7 @@ The Windows x64 fork switches the native session used by the agy CLI and Antigra
 
 Before calling Orca to switch, the native Windows helper runs `stopBlockers` to scan running `agy` and `Antigravity` processes. If any are running, review the process list in the confirmation window and choose **End processes and switch** to close only the confirmed processes before switching, or **Cancel** to leave them running. Restart the native client after switching. The helper does not access Windows Credential Manager or any local session store.
 
-MinGW-w64 x64 with GCC and objdump is required on the Windows build machine. Run **npm run build:windows-agy** before **npm start** for local development. The Windows packaging hook builds and bundles the helper. Run the native checks with `pwsh -NoProfile -File src/windows-agy/tests/run.ps1`.
+MinGW-w64 x64 with GCC and objdump is required on the Windows build machine. Run **npm run build:windows-agy** before **npm start** for local development. The Windows packaging hook builds and bundles the helper. Run the native checks with `pwsh -NoProfile -File src/windows-agy/tests/run.ps1` and the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`.
 
 
 ### Quota mapping
