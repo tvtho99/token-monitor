@@ -137,7 +137,7 @@ function fixture(platform = 'linux', configure = null) {
     activateWindowAction: () => 'none', shouldQuitOnWindowClosed,
     ...require('../../src/electron/statsPushPolicy'),
     isGeneratedTrayIconMode: require('../../src/shared/trayText').isGeneratedTrayIconMode,
-    popoverSize: require('../../src/electron/windowState').popoverSize,
+    keepIntendedSize: require('../../src/electron/windowState').keepIntendedSize,
     popoverBounds: (_tray, width, height, { clickPoint }) => ({ width, height, x: clickPoint?.x }),
     restoredBounds: () => ({ width: 420, height: 660 }),
     clampZoom: value => value, applyZoomFactor() {}, ensureSettingsLoaded() {}, skipTaskbarForSettings: () => true,
@@ -173,6 +173,7 @@ function fixture(platform = 'linux', configure = null) {
   });
   vm.runInContext([
     section('const MAIN_WINDOW_HIBERNATE_MS', 'function stopPersistBoundsTimer('),
+    section('function intendedWindowBounds(', 'function applyZoomFactor('),
     section('function rendererHiddenStatsNeeded(', 'function mainWindowStatsPushWanted('),
     section('function updateTrayDisplay(', 'function recordDiagnosticEvent('),
     section('function setTrayContentFromMenu(', 'function setEdgeDockFromMenu('),
@@ -213,6 +214,20 @@ function fixture(platform = 'linux', configure = null) {
 
 const HIBERNATE_MS = 600_000;
 const RETRY_MS = 60_000;
+
+test('a Windows window created too large is brought back to the size it was asked for', () => {
+  const bounds = { x: 653, y: 165, width: 420, height: 660 };
+  const f = fixture('win32', context => {
+    const create = context.createRetainedWindow;
+    context.restoredBounds = () => bounds;
+    context.createRetainedWindow = (...args) => {
+      const win = create(...args);
+      win.bounds = { ...bounds, width: win.bounds.width + 8, height: win.bounds.height + 6 };
+      return win;
+    };
+  });
+  assert.deepEqual({ ...f.original.getBounds() }, bounds);
+});
 
 test('switching Windows tray mode changes hosts without reloading the page', async () => {
   const { context, original, summons, windows } = fixture('win32', ctx => { ctx.settings.trayMode = false; });
@@ -358,6 +373,25 @@ test('a macOS main window rebuilt after screen lock restores its transparent can
   for (const kind of ['dock', 'notch']) run.addWindow(kind);
   powerMonitor.emit('lock-screen');
   powerMonitor.emit('unlock-screen');
+  context.handleTrayToggle(null, { x: 35 }, false, false, true);
+  const next = context.mainWindow;
+  assert.equal(next.backgroundColors, undefined);
+  next.webContents.emit('did-finish-load');
+  assert.deepEqual(next.backgroundColors, ['#00000000']);
+  assert.equal(next.visible, false);
+  context.ipcMain.emit('window:appearanceReady', { sender: next.webContents });
+  assert.equal(next.visible, true);
+  next.webContents.emit('did-finish-load');
+  assert.deepEqual(next.backgroundColors, ['#00000000', '#00000000'], 'a reload restores it again');
+});
+
+test('a Linux main window rebuilt after hibernation restores its transparent canvas before reveal', () => {
+  const run = fixture('linux');
+  const { context } = run;
+  run.addWindow('parked-history');
+  run.original.hide();
+  run.fire(HIBERNATE_MS);
+  assert.equal(context.mainWindow, null);
   context.handleTrayToggle(null, { x: 35 }, false, false, true);
   const next = context.mainWindow;
   assert.equal(next.backgroundColors, undefined);

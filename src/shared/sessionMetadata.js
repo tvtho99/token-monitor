@@ -1,7 +1,7 @@
 'use strict';
 
 const fs = require('node:fs');
-const { normalizeLatestModel } = require('./usage');
+const { inferredWorkBuddyParent, normalizeLatestModel } = require('./usage');
 const { isCompressedCodexTranscript, readCompressedCodexTranscript } = require('./providers/codex/transcript');
 const os = require('node:os');
 const { hashKey } = require('./hashKey');
@@ -23,7 +23,7 @@ const devinSessionMetadata = require('./providers/devin/sessionMetadata');
 const grokSessionMetadata = require('./providers/grok/sessionMetadata');
 const zcodeSessionMetadata = require('./providers/zcode/sessionMetadata');
 const { readT3SessionRelationResult } = require('./t3/sessionMetadata');
-const { revokeT3SessionLinks, supportsT3SessionClient, nativeAccountingId } = require('./t3/sessionIdentity');
+const { copyT3Identity, revokeT3SessionLinks, supportsT3SessionClient, nativeAccountingId } = require('./t3/sessionIdentity');
 
 function isoFromDate(value) {
   const date = value instanceof Date ? value : new Date(value || '');
@@ -45,21 +45,22 @@ function timestampFromSessionId(id) {
   return isoFromDate(new Date(Number(year), Number(month) - 1, Number(day), Number(hour), Number(minute), Number(second)));
 }
 
-function readFileTail(filePath, bytes = 64 * 1024) {
+function readFileTailBuffer(filePath, bytes = 64 * 1024) {
   let fd;
   try {
     if (isCompressedCodexTranscript(filePath)) {
       const decoded = readCompressedCodexTranscript(filePath);
-      return decoded.subarray(Math.max(0, decoded.length - bytes)).toString('utf8');
+      return decoded.subarray(Math.max(0, decoded.length - bytes));
     }
     fd = fs.openSync(filePath, 'r');
     const stat = fs.fstatSync(fd);
     const length = Math.min(bytes, stat.size);
-    const buffer = Buffer.alloc(length);
-    fs.readSync(fd, buffer, 0, length, Math.max(0, stat.size - length));
-    return buffer.toString('utf8');
+    if (length <= 0) return Buffer.alloc(0);
+    const buffer = Buffer.allocUnsafe(length);
+    const read = fs.readSync(fd, buffer, 0, length, Math.max(0, stat.size - length));
+    return read === length ? buffer : buffer.subarray(0, read);
   } catch (_) {
-    return '';
+    return null;
   } finally {
     if (fd !== undefined) {
       try { fs.closeSync(fd); } catch (_) {}
@@ -159,42 +160,72 @@ function applyTokscaleSessionMetadata(json, { resolveProjects = true, projectIde
 }
 
 const projectPathCache = new Map();
+const PROJECT_PATH_HEAD_LIMIT = 256 * 1024;
+const PROJECT_PATH_INITIAL_READ = 16 * 1024;
+const PROJECT_PATH_READ_BUFFER = Buffer.alloc(PROJECT_PATH_INITIAL_READ);
+
+function projectPathFromJsonBuffer(buffer, start, limit) {
+  let pos = start;
+  while (pos < limit) {
+    const newline = buffer.indexOf(0x0a, pos);
+    const end = newline === -1 || newline > limit ? limit : newline;
+    const lineEnd = end > pos && buffer[end - 1] === 0x0d ? end - 1 : end;
+    const lineStart = pos;
+    pos = end + 1;
+    if (lineEnd <= lineStart) continue;
+    try {
+      const obj = JSON.parse(buffer.toString('utf8', lineStart, lineEnd));
+      const payload = obj.payload && typeof obj.payload === 'object' ? obj.payload : obj;
+      const value = payload.cwd || payload.project_path || payload.projectPath || payload.workingDirectory || payload.working_directory;
+      if (typeof value === 'string' && value.trim()) return value.trim();
+    } catch (_) { /* skip partial or non-JSON lines */ }
+  }
+  return '';
+}
 
 function projectPathFromJsonl(filePath) {
-  let text;
   let cacheKey;
+  let result = '';
   try {
     const stat = fs.statSync(filePath);
     cacheKey = `${stat.size}:${stat.mtimeMs}`;
     const cached = projectPathCache.get(filePath);
     if (cached?.key === cacheKey) return cached.value;
     if (isCompressedCodexTranscript(filePath)) {
-      text = readCompressedCodexTranscript(filePath).subarray(0, 256 * 1024).toString('utf8');
+      const decoded = readCompressedCodexTranscript(filePath);
+      result = projectPathFromJsonBuffer(decoded, 0, Math.min(PROJECT_PATH_HEAD_LIMIT, decoded.length));
     } else {
       const fd = fs.openSync(filePath, 'r');
       try {
-        const size = Math.min(256 * 1024, fs.fstatSync(fd).size);
-        const buffer = Buffer.alloc(size);
-        fs.readSync(fd, buffer, 0, size, 0);
-        text = buffer.toString('utf8');
+        const limit = Math.min(PROJECT_PATH_HEAD_LIMIT, fs.fstatSync(fd).size);
+        if (limit > 0) {
+          const initialLen = Math.min(PROJECT_PATH_INITIAL_READ, limit);
+          const initialRead = fs.readSync(fd, PROJECT_PATH_READ_BUFFER, 0, initialLen, 0);
+          if (initialRead >= limit || initialRead < initialLen) {
+            result = projectPathFromJsonBuffer(PROJECT_PATH_READ_BUFFER, 0, initialRead);
+          } else {
+            const lastNewline = PROJECT_PATH_READ_BUFFER.subarray(0, initialRead).lastIndexOf(0x0a);
+            if (lastNewline >= 0) {
+              result = projectPathFromJsonBuffer(PROJECT_PATH_READ_BUFFER, 0, lastNewline + 1);
+            }
+            if (!result) {
+              const buffer = Buffer.allocUnsafe(limit);
+              PROJECT_PATH_READ_BUFFER.copy(buffer, 0, 0, initialRead);
+              let read = initialRead;
+              while (read < limit) {
+                const count = fs.readSync(fd, buffer, read, limit - read, read);
+                if (!count) break;
+                read += count;
+              }
+              result = projectPathFromJsonBuffer(buffer, lastNewline >= 0 ? lastNewline + 1 : 0, read);
+            }
+          }
+        }
       } finally { fs.closeSync(fd); }
     }
   } catch (_) { return ''; }
-  for (const line of text.split(/\r?\n/)) {
-    if (!line.trim()) continue;
-    try {
-      const obj = JSON.parse(line);
-      const payload = obj.payload && typeof obj.payload === 'object' ? obj.payload : obj;
-      const value = payload.cwd || payload.project_path || payload.projectPath || payload.workingDirectory || payload.working_directory;
-      if (typeof value === 'string' && value.trim()) {
-        const result = value.trim();
-        projectPathCache.set(filePath, { key: cacheKey, value: result });
-        return result;
-      }
-    } catch (_) { /* skip partial or non-JSON lines */ }
-  }
-  projectPathCache.set(filePath, { key: cacheKey, value: '' });
-  return '';
+  projectPathCache.set(filePath, { key: cacheKey, value: result });
+  return result;
 }
 
 function normalizeProjectPath(value) {
@@ -240,13 +271,21 @@ function lastJsonlTimestamp(filePath) {
   const cacheKey = `${stat.size}:${stat.mtimeMs}`;
   const cached = jsonlTimestampCache.get(filePath);
   if (cached?.key === cacheKey) return cached.value;
-  const tail = readFileTail(filePath);
-  if (isCompressedCodexTranscript(filePath) && !tail) return '';
-  const lines = tail.split(/\r?\n/).map((line) => line.trim()).filter(Boolean);
+  const tail = readFileTailBuffer(filePath);
+  if (isCompressedCodexTranscript(filePath) && (!tail || tail.length === 0)) return '';
   let value = '';
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    const timestamp = timestampFromJsonLine(lines[index]);
-    if (timestamp) { value = timestamp; break; }
+  if (tail && tail.length > 0) {
+    let end = tail.length;
+    while (end > 0) {
+      const newline = tail.lastIndexOf(0x0a, end - 1);
+      const lineStart = newline === -1 ? 0 : newline + 1;
+      let lineEnd = end;
+      if (lineEnd > lineStart && tail[lineEnd - 1] === 0x0d) lineEnd -= 1;
+      end = newline === -1 ? 0 : newline;
+      if (lineEnd <= lineStart) continue;
+      const timestamp = timestampFromJsonLine(tail.toString('utf8', lineStart, lineEnd));
+      if (timestamp) { value = timestamp; break; }
+    }
   }
   if (!value) value = stat.mtime.toISOString();
   jsonlTimestampCache.set(filePath, { key: cacheKey, value });
@@ -443,7 +482,7 @@ function applyT3SessionParents(periods, home = os.homedir(), deps = {}, targets,
         delete session.parentClient;
         delete session.t3ParentLink;
       }
-      session.t3ThreadId = link.threadId;
+      copyT3Identity(session, { t3ThreadId: link.threadId, t3ParentThreadId: link.remoteParentThreadId });
     }
     // Native links, including Codex reviews, take precedence over app links.
     if ((!session.parentSessionId || session.t3ParentLink) && link?.parentThreadId
@@ -522,6 +561,14 @@ function applySessionIdentities(periods, home, deps = {}) {
   return deps.deferT3SessionParents || applyT3SessionParents(periods, home, deps);
 }
 
+function revokeWorkBuddyParent(session) {
+  const inferred = session[inferredWorkBuddyParent];
+  if (inferred && session.parentSessionId === inferred && !session.t3ParentLink && !session.parentClient) {
+    delete session.parentSessionId;
+  }
+  delete session[inferredWorkBuddyParent];
+}
+
 function applySessionMetadata(periods, home, deps = {}) {
   const metadata = sessionMetadataMap(periods, home, deps);
   for (const [periodName, period] of Object.entries(periods || {})) {
@@ -543,8 +590,12 @@ function applySessionMetadata(periods, home, deps = {}) {
       if ((meta.t3Title || meta.catalogTitle) && !Object.prototype.hasOwnProperty.call(meta, 'titleFallback')) {
         meta.titleFallback = session.title;
       }
+      if (session[inferredWorkBuddyParent] && session[inferredWorkBuddyParent] !== meta.parentSessionId) {
+        revokeWorkBuddyParent(session);
+      }
       if (meta.parentSessionId && meta.parentSessionId !== session.sessionId && !session.parentSessionId) {
         session.parentSessionId = meta.parentSessionId;
+        if (session.client === 'workbuddy') session[inferredWorkBuddyParent] = meta.parentSessionId;
       }
       if (meta.title) session.title = meta.title;
       if (session.client === 'codex' && meta.nativeSessionId) session.nativeSessionId = meta.nativeSessionId;
@@ -615,6 +666,7 @@ function applySessionMetadata(periods, home, deps = {}) {
 }
 
 module.exports = {
+  revokeWorkBuddyParent,
   applySessionMetadata,
   applyT3SessionParents,
   applySessionIdentities,

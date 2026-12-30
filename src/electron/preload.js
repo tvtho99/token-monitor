@@ -12,11 +12,33 @@ async function pluginSettingsResult(promise) {
 }
 
 contextBridge.exposeInMainWorld('tokenMonitor', {
+  openSystemMetric: metric => ipcRenderer.send('system:open',metric),
+  onSystemMetric: callback => {
+    const listener = (_event,key) => callback(key);
+    ipcRenderer.on('system:focus',listener);
+    return () => ipcRenderer.removeListener('system:focus',listener);
+  },
+  systemRead: (options) => ipcRenderer.invoke('system:read', options),
+  systemSetShare: (value, expectedTarget) => ipcRenderer.invoke('system:set-share', value, expectedTarget),
+  onSystemPrefs: (callback) => {
+    const listener = (_event, prefs) => callback(prefs);
+    ipcRenderer.on('system:prefs', listener);
+    return () => ipcRenderer.removeListener('system:prefs', listener);
+  },
   getSettings: () => ipcRenderer.invoke('settings:get'),
   updateSettings: (patch) => {
     // Membership is owned by the dedicated account commands, never generic settings.
     const { workbuddyManagedAccounts: _managedAccounts, ...safePatch } = patch || {};
     return ipcRenderer.invoke('settings:update', safePatch);
+  },
+  leaderboard: async (action, ...args) => {
+    const result = await ipcRenderer.invoke('leaderboard:call', action, ...args);
+    return result.ok ? result.value : Promise.reject({ code: result.code, message: result.code });
+  },
+  onLeaderboardPush: (callback) => {
+    const listener = (_event, status) => callback(status);
+    ipcRenderer.on('leaderboard:push', listener);
+    return () => ipcRenderer.removeListener('leaderboard:push', listener);
   },
   // Subscriptions are shared across devices when a hub is configured, so they
   // have their own channel: the write is a network round trip main.js has to
@@ -64,7 +86,36 @@ contextBridge.exposeInMainWorld('tokenMonitor', {
     ready: () => ipcRenderer.send('dashboard:ready'),
     openAppSettings: () => ipcRenderer.send('dashboard:openAppSettings'),
     minimize: () => ipcRenderer.send('dashboard:minimize'),
-    close: () => ipcRenderer.send('dashboard:close')
+    close: () => ipcRenderer.send('dashboard:close'),
+    copyImage: (dataUrl) => ipcRenderer.invoke('dashboard:copyImage', dataUrl),
+    saveImage: (payload) => ipcRenderer.invoke('dashboard:saveImage', payload),
+    saveVideo: (payload) => ipcRenderer.invoke('dashboard:saveVideo', payload),
+    cancelVideo: () => ipcRenderer.invoke('dashboard:cancelVideo'),
+    onVideoProgress: (callback) => {
+      const listener = (_event, payload) => { try { callback(payload); } catch (_) {} };
+      ipcRenderer.on('dashboard:videoProgress', listener);
+      return () => ipcRenderer.removeListener('dashboard:videoProgress', listener);
+    }
+  },
+  widgetInvite: {
+    due: () => ipcRenderer.invoke('widgetInvite:due'),
+    leaderboardShown: () => ipcRenderer.send('widgetInvite:leaderboardShown'),
+    dismissLeaderboard: () => ipcRenderer.send('widgetInvite:dismissLeaderboard'),
+    onSettled: (callback) => {
+      const listener = (_event, kind) => callback(kind);
+      ipcRenderer.on('widgetInvite:settled', listener);
+      return () => ipcRenderer.removeListener('widgetInvite:settled', listener);
+    }
+  },
+  recap: {
+    open: () => ipcRenderer.invoke('recap:open'),
+    later: () => ipcRenderer.send('recap:later'),
+    seen: () => ipcRenderer.send('recap:seen'),
+    onPlay: (callback) => {
+      const listener = () => { try { callback(); } catch (_) {} };
+      ipcRenderer.on('recap:play', listener);
+      return () => ipcRenderer.removeListener('recap:play', listener);
+    }
   },
   getSyncContentStatus: (refresh = true) => ipcRenderer.invoke('syncContent:status', refresh),
   previewSyncContent: (kind) => ipcRenderer.invoke('syncContent:preview', kind),

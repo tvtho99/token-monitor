@@ -144,6 +144,7 @@ function fixture() {
     fingerprintStats: require('../../src/shared/statsDelta').fingerprintStats,
     lastRendererStatsFingerprint: null,
     scheduleMacWidgetSnapshot() {},
+    leaderboard: null,
     pluginRuntime: /** @type {{refreshLimits(): Promise<unknown>, manager: {surfaceCatalog(): object[]}, publishStats(): void} | null} */ (null),
     updateTrayDisplay() {},
     mainWindow: null,

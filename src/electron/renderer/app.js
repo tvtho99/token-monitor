@@ -285,10 +285,11 @@ const VIEW_DISPLAY_OPTIONS = [
   { id: 'device', labelKey: 'views.device' },
   { id: 'trends', labelKey: 'views.trends' },
   { id: 'subscriptions', labelKey: 'views.subscriptions' },
+  { id: 'leaderboard', labelKey: 'views.leaderboard' },
   { id: 'status', labelKey: 'views.status' }
 ];
 const viewPeriodValues = new Set(fixedPeriodRangesApi.PERIOD_TAB_OPTIONS);
-const viewBreakdownValues = new Set(['home', ...baseBreakdownOrder, 'status', 'limits', 'trends', 'subscriptions']);
+const viewBreakdownValues = new Set(['home', ...baseBreakdownOrder, 'status', 'limits', 'trends', 'subscriptions', 'leaderboard']);
 const HOME_MODULE_OPTIONS = [
   { id: 'limits', labelKey: 'home.limits', viewId: 'limits' },
   { id: 'tool', labelKey: 'home.tools', viewId: 'tool' },
@@ -296,7 +297,8 @@ const HOME_MODULE_OPTIONS = [
   { id: 'session', labelKey: 'home.sessions', viewId: 'session' },
   { id: 'device', labelKey: 'home.devices', viewId: 'device' },
   { id: 'trends', labelKey: 'home.activity', viewId: 'trends' },
-  { id: 'subscriptions', labelKey: 'home.subscriptions', viewId: 'subscriptions' }
+  { id: 'subscriptions', labelKey: 'home.subscriptions', viewId: 'subscriptions' },
+  { id: 'system', labelKey: 'home.system' }
 ];
 const pluginViewsApi = window.TokenMonitorPluginViews;
 const pluginPlacementsApi = window.TokenMonitorPluginPlacements;
@@ -321,7 +323,8 @@ const VIEW_ICON_CLASSES = {
   session: 'view-icon-session',
   limits: 'view-icon-limits',
   trends: 'view-icon-trends',
-  subscriptions: 'view-icon-subscriptions'
+  subscriptions: 'view-icon-subscriptions',
+  leaderboard: 'view-icon-leaderboard'
 };
 // Mirrors SERVICE_STATUS_PROVIDERS in src/electron/serviceStatus.js — same ids,
 // labels and order — so the rows and the settings list render before the first
@@ -446,7 +449,7 @@ const els = {
   sessionToolSubtotalShare: document.getElementById('sessionToolSubtotalShare'),
   sessionToolSubtotalTokens: document.getElementById('sessionToolSubtotalTokens'),
   sessionToolSubtotalCost: document.getElementById('sessionToolSubtotalCost'),
-  shell: document.querySelector('.shell'), status: document.getElementById('status'), liveDot: document.getElementById('liveDot'), tokenRateReveal: document.getElementById('tokenRateReveal'), liveTokenRate: document.getElementById('liveTokenRate'), liveTokenRateValue: document.getElementById('liveTokenRateValue'), totalTokens: document.getElementById('totalTokens'), totalTokensCompact: document.getElementById('totalTokensCompact'), cost: document.getElementById('cost'), homePanel: document.getElementById('homePanel'), breakdown: document.getElementById('breakdown'), sessionPagerHost: document.getElementById('sessionPagerHost'), sessionToolFilter: document.getElementById('sessionToolFilter'), sessionToolFilterItems: document.getElementById('sessionToolFilterItems'), sessionToolPrevious: document.getElementById('sessionToolPrevious'), sessionToolNext: document.getElementById('sessionToolNext'), serviceStatusPanel: document.getElementById('serviceStatusPanel'), limitsPanel: document.getElementById('limitsPanel'), trendsPanel: document.getElementById('trendsPanel'), subscriptionTotalPanel: document.getElementById('subscriptionTotalPanel'), subscriptionsPanel: document.getElementById('subscriptionsPanel'), viewSwitcher: document.getElementById('viewSwitcher'), pinButton: document.getElementById('pinButton'), utilityActions: document.getElementById('utilityActions'), settingsButton: document.getElementById('settingsButton'), settingsPanel: document.getElementById('settingsPanel'), languageInput: document.getElementById('languageInput'), currencyInput: document.getElementById('currencyInput'), currencyRateRow: document.getElementById('currencyRateRow'), currencyRateModeAuto: document.getElementById('currencyRateModeAuto'), currencyRateModeManual: document.getElementById('currencyRateModeManual'), currencyRateManualField: document.getElementById('currencyRateManualField'), currencyRateOverrideInput: document.getElementById('currencyRateOverrideInput'), currencyRateStatus: document.getElementById('currencyRateStatus'), hubUrlInput: document.getElementById('hubUrlInput'), secretInput: document.getElementById('secretInput'), deviceIdInput: document.getElementById('deviceIdInput'), limitProviderCheckboxes: document.getElementById('limitProviderCheckboxes'), limitsRefreshInput: document.getElementById('limitsRefreshInput'), orcaAccountSyncRow: document.getElementById('orcaAccountSyncRow'), orcaAccountSyncInput: document.getElementById('orcaAccountSyncInput'), showLimitSourceInput: document.getElementById('showLimitSourceInput'), maskLimitAccountEmailsInput: document.getElementById('maskLimitAccountEmailsInput'), showLimitUsedInputs: Array.from(document.querySelectorAll('input[name="showLimitUsed"]')), liveDotInput: document.getElementById('liveDotInput'), toolIconsInput: document.getElementById('toolIconsInput'), floatingBubbleInput: document.getElementById('floatingBubbleInput'), floatingBubbleTriggerInputs: Array.from(document.querySelectorAll('input[name="floatingBubbleTrigger"]')), floatingBubbleTriggerRow: document.getElementById('floatingBubbleTriggerRow'), floatingBubbleContentInput: document.getElementById('floatingBubbleContentInput'), floatingBubbleContentRow: document.getElementById('floatingBubbleContentRow'), floatingBubbleComposer: document.getElementById('floatingBubbleComposer'), floatingBubbleContent: document.getElementById('floatingBubbleContent'), discordRpcInput: document.getElementById('discordRpcInput'), windowBehaviorInput: document.getElementById('windowBehaviorInput'), keepAboveTaskbarInput: document.getElementById('keepAboveTaskbarInput'), keepAboveTaskbarRow: document.getElementById('keepAboveTaskbarRow'), showTrayIconInput: document.getElementById('showTrayIconInput'), showTrayProviderBadgeInput: document.getElementById('showTrayProviderBadgeInput'), hideAppIconInput: document.getElementById('hideAppIconInput'), hideAppIconRow: document.getElementById('hideAppIconRow'), hideAppIconOptions: document.getElementById('hideAppIconOptions'), trayModeInput: document.getElementById('trayModeInput'), trayContentInput: document.getElementById('trayContentInput'), trayComposer: document.getElementById('trayComposer'), windowToggleShortcutValue: document.getElementById('windowToggleShortcutValue'), windowToggleShortcutClearButton: document.getElementById('windowToggleShortcutClearButton'), windowToggleShortcutNote: document.getElementById('windowToggleShortcutNote'), glassInput: document.getElementById('glassInput'), blurInput: document.getElementById('blurInput'), zoomInput: document.getElementById('zoomInput'), resetGlassButton: document.getElementById('resetGlassButton'), resetDepthButton: document.getElementById('resetDepthButton'), resetZoomButton: document.getElementById('resetZoomButton'), saveSettingsButton: document.getElementById('saveSettingsButton'), clientDisplayList: document.getElementById('clientDisplayList'), wslScanInput: document.getElementById('wslScanInput'), wslScanRow: document.getElementById('wslScanRow'), wslPanel: document.getElementById('wslPanel'), openConfigButton: document.getElementById('openConfigButton'), exportAutoInput: document.getElementById('exportAutoInput'), exportAutoDetails: document.getElementById('exportAutoDetails'), exportAutoStatus: document.getElementById('exportAutoStatus'), exportDirLabel: document.getElementById('exportDirLabel'), exportPickDirButton: document.getElementById('exportPickDirButton'), exportIntervalInput: document.getElementById('exportIntervalInput'), exportNowButton: document.getElementById('exportNowButton'), refreshButton: document.getElementById('refreshButton'), minButton: document.getElementById('minButton'), closeButton: document.getElementById('closeButton'), floatingBubbleTab: document.getElementById('floatingBubbleTab'),
+  shell: document.querySelector('.shell'), status: document.getElementById('status'), liveDot: document.getElementById('liveDot'), tokenRateReveal: document.getElementById('tokenRateReveal'), liveTokenRate: document.getElementById('liveTokenRate'), liveTokenRateValue: document.getElementById('liveTokenRateValue'), totalTokens: document.getElementById('totalTokens'), totalTokensCompact: document.getElementById('totalTokensCompact'), cost: document.getElementById('cost'), homePanel: document.getElementById('homePanel'), recapCard: document.getElementById('recapCard'), breakdown: document.getElementById('breakdown'), sessionPagerHost: document.getElementById('sessionPagerHost'), sessionToolFilter: document.getElementById('sessionToolFilter'), sessionToolFilterItems: document.getElementById('sessionToolFilterItems'), sessionToolPrevious: document.getElementById('sessionToolPrevious'), sessionToolNext: document.getElementById('sessionToolNext'), serviceStatusPanel: document.getElementById('serviceStatusPanel'), limitsPanel: document.getElementById('limitsPanel'), trendsPanel: document.getElementById('trendsPanel'), subscriptionTotalPanel: document.getElementById('subscriptionTotalPanel'), subscriptionsPanel: document.getElementById('subscriptionsPanel'), viewSwitcher: document.getElementById('viewSwitcher'), pinButton: document.getElementById('pinButton'), utilityActions: document.getElementById('utilityActions'), settingsButton: document.getElementById('settingsButton'), settingsPanel: document.getElementById('settingsPanel'), languageInput: document.getElementById('languageInput'), currencyInput: document.getElementById('currencyInput'), currencyRateRow: document.getElementById('currencyRateRow'), currencyRateModeAuto: document.getElementById('currencyRateModeAuto'), currencyRateModeManual: document.getElementById('currencyRateModeManual'), currencyRateManualField: document.getElementById('currencyRateManualField'), currencyRateOverrideInput: document.getElementById('currencyRateOverrideInput'), currencyRateStatus: document.getElementById('currencyRateStatus'), hubUrlInput: document.getElementById('hubUrlInput'), secretInput: document.getElementById('secretInput'), deviceIdInput: document.getElementById('deviceIdInput'), limitProviderCheckboxes: document.getElementById('limitProviderCheckboxes'), limitsRefreshInput: document.getElementById('limitsRefreshInput'), orcaAccountSyncRow: document.getElementById('orcaAccountSyncRow'), orcaAccountSyncInput: document.getElementById('orcaAccountSyncInput'), showLimitSourceInput: document.getElementById('showLimitSourceInput'), maskLimitAccountEmailsInput: document.getElementById('maskLimitAccountEmailsInput'), showLimitUsedInputs: Array.from(document.querySelectorAll('input[name="showLimitUsed"]')), liveDotInput: document.getElementById('liveDotInput'), toolIconsInput: document.getElementById('toolIconsInput'), floatingBubbleInput: document.getElementById('floatingBubbleInput'), floatingBubbleTriggerInputs: Array.from(document.querySelectorAll('input[name="floatingBubbleTrigger"]')), floatingBubbleTriggerRow: document.getElementById('floatingBubbleTriggerRow'), floatingBubbleContentInput: document.getElementById('floatingBubbleContentInput'), floatingBubbleContentRow: document.getElementById('floatingBubbleContentRow'), floatingBubbleComposer: document.getElementById('floatingBubbleComposer'), floatingBubbleContent: document.getElementById('floatingBubbleContent'), discordRpcInput: document.getElementById('discordRpcInput'), windowBehaviorInput: document.getElementById('windowBehaviorInput'), keepAboveTaskbarInput: document.getElementById('keepAboveTaskbarInput'), keepAboveTaskbarRow: document.getElementById('keepAboveTaskbarRow'), showTrayIconInput: document.getElementById('showTrayIconInput'), showTrayProviderBadgeInput: document.getElementById('showTrayProviderBadgeInput'), hideAppIconInput: document.getElementById('hideAppIconInput'), hideAppIconRow: document.getElementById('hideAppIconRow'), hideAppIconOptions: document.getElementById('hideAppIconOptions'), trayModeInput: document.getElementById('trayModeInput'), trayContentInput: document.getElementById('trayContentInput'), trayComposer: document.getElementById('trayComposer'), windowToggleShortcutValue: document.getElementById('windowToggleShortcutValue'), windowToggleShortcutClearButton: document.getElementById('windowToggleShortcutClearButton'), windowToggleShortcutNote: document.getElementById('windowToggleShortcutNote'), glassInput: document.getElementById('glassInput'), blurInput: document.getElementById('blurInput'), zoomInput: document.getElementById('zoomInput'), resetGlassButton: document.getElementById('resetGlassButton'), resetDepthButton: document.getElementById('resetDepthButton'), resetZoomButton: document.getElementById('resetZoomButton'), saveSettingsButton: document.getElementById('saveSettingsButton'), clientDisplayList: document.getElementById('clientDisplayList'), wslScanInput: document.getElementById('wslScanInput'), wslScanRow: document.getElementById('wslScanRow'), wslPanel: document.getElementById('wslPanel'), openConfigButton: document.getElementById('openConfigButton'), exportAutoInput: document.getElementById('exportAutoInput'), exportAutoDetails: document.getElementById('exportAutoDetails'), exportAutoStatus: document.getElementById('exportAutoStatus'), exportDirLabel: document.getElementById('exportDirLabel'), exportPickDirButton: document.getElementById('exportPickDirButton'), exportIntervalInput: document.getElementById('exportIntervalInput'), exportNowButton: document.getElementById('exportNowButton'), refreshButton: document.getElementById('refreshButton'), minButton: document.getElementById('minButton'), closeButton: document.getElementById('closeButton'), floatingBubbleTab: document.getElementById('floatingBubbleTab'),
   subscriptionList: document.getElementById('subscriptionList'), subscriptionAddForm: document.getElementById('subscriptionAddForm'), subscriptionAddToggle: document.getElementById('subscriptionAddToggle'), subscriptionAddDetails: document.getElementById('subscriptionAddDetails'), subscriptionEditorHost: document.getElementById('subscriptionEditorHost'), subscriptionOrphanNotice: document.getElementById('subscriptionOrphanNotice'), subscriptionOrphanText: document.getElementById('subscriptionOrphanText'), subscriptionOrphanAdopt: document.getElementById('subscriptionOrphanAdopt'), subscriptionOrphanDiscard: document.getElementById('subscriptionOrphanDiscard'), subscriptionSyncError: document.getElementById('subscriptionSyncError'), subscriptionTotalRow: document.getElementById('subscriptionTotalRow'), subscriptionEndedToggle: document.getElementById('subscriptionEndedToggle'), subscriptionCloseEditor: document.getElementById('subscriptionCloseEditor'), subscriptionSheet: document.getElementById('subscriptionSheet'), subscriptionScopeTabs: document.getElementById('subscriptionScopeTabs')
 };
 Object.assign(els, {
@@ -473,8 +476,17 @@ Object.assign(els, {
   periodMonthModeInput: document.getElementById('periodMonthModeInput')
 });
 Object.assign(els, {
+  leaderboardPanel: document.getElementById('leaderboardPanel'),
+  leaderboardTotalPanel: document.getElementById('leaderboardTotalPanel'),
+  leaderboardScopeTabs: document.getElementById('leaderboardScopeTabs'),
+  leaderboardSettingsRow: document.getElementById('leaderboardSettingsRow'),
+  leaderboardSettingsValue: document.getElementById('leaderboardSettingsValue')
+});
+Object.assign(els, {
   appTitleMark: document.querySelector('.app-title-mark'),
+  totalCostRow: document.getElementById('totalCostRow'),
   viewBackRow: document.getElementById('viewBackRow'),
+  viewListActions: document.querySelector('.view-list-actions'),
   backHomeButton: document.getElementById('backHomeButton'),
   systemGlassInputs: Array.from(document.querySelectorAll('input[name="systemGlassOption"]')),
   floatingBubbleOptions: document.getElementById('floatingBubbleOptions'),
@@ -708,6 +720,19 @@ Object.assign(els, {
   sessionDetailHead: document.getElementById('session-detail-head')
 });
 
+// Matches the styles.css breakpoint that drops Back to Home from short windows.
+const backHomeCollapsedMedia = window.matchMedia('(max-height: 240px)');
+
+// Sort and search share the return row only while Back to Home is on it. Alone
+// there they would cost the list a row, so they otherwise sit beside the cost.
+function placeListActions() {
+  const backShown = !els.backHomeButton.classList.contains('hidden') && !backHomeCollapsedMedia.matches;
+  const row = backShown ? els.viewBackRow : els.totalCostRow;
+  // moveBefore keeps focus on the control when a resize crosses the breakpoint.
+  if (els.viewListActions.parentElement !== row) row.moveBefore(els.viewListActions, null);
+}
+backHomeCollapsedMedia.addEventListener('change', placeListActions);
+
 const SYNC_MODE_DESCRIPTIONS = {
   local: 'settings.sync.localOnlyDesc',
   client: 'settings.sync.connectHubDesc',
@@ -850,11 +875,31 @@ const codexAccountControl = codexAccountControlApi.createCodexAccountControl({
 
 window.TokenMonitorContentBlur.create({ document, window, root: els.shell });
 
+let leaderboardLogin = '';
 const diagnosticsPanel = window.TokenMonitorDiagnosticsPanel?.createDiagnosticsPanel({
   api: window.tokenMonitor,
   translate: t,
   getLocale: currentLocale
 });
+
+const leaderboardView = window.TokenMonitorLeaderboardView?.createLeaderboardView({
+  isWindowVisible: () => visibleStatsSurface() === 'main',
+  document, api: window.tokenMonitor, storage: localStorage, charts: window.TokenMonitorUsageCharts, domApi: window.TokenMonitorDomReconcile,
+  els: { panel: els.leaderboardPanel, headline: els.leaderboardTotalPanel, tabs: els.leaderboardScopeTabs, shell: els.shell },
+  translate: t, getLocale: currentLocale, formatTokens: value => formatCompact(value), formatFullTokens: formatNumber,
+  formatCost: window.TokenMonitorLeaderboardView.costFormatter(currencyApi, currentCurrency, effectiveCompactTokenUnits, currentLocale),
+  toolLabel: id => clientLabels[id] || id, toolColor: id => clientColors[id] || clientColors.default,
+  hasToolIcon: id => clientsWithIcon.has(id), monthLabel: compactMonthLabel,
+  counters: window.TokenMonitorRowNumberMotion.create({
+    numbers: tokenNumberAnimationApi, mode: () => state.settings?.tokenNumberAnimation, reducedMotion: () => prefersReducedMotion(), format: value => formatNumber(value), clock: window
+  }),
+  onStatus: status => { leaderboardLogin = status.phase === 'joined' ? status.login : ''; renderLeaderboardSettingsRow(); }
+});
+function renderLeaderboardSettingsRow() {
+  els.leaderboardSettingsRow?.classList.toggle('hidden', !state.appInfo?.leaderboardAvailable);
+  els.leaderboardSettingsValue.textContent = leaderboardLogin ? `@${leaderboardLogin}` : t('leaderboard.notJoined');
+}
+els.leaderboardSettingsRow?.addEventListener('click', () => { openViewFromTray('leaderboard'); leaderboardView?.openAccount(); });
 
 function translatedLimitCapabilityTag(label) {
   const key = LIMIT_CAPABILITY_TAG_KEYS[label];
@@ -871,6 +916,8 @@ function applySettingsTranslations() {
   i18n.applyTranslations(document, currentLocale(), state.appInfo?.platform);
   setThirdPartyAdapterFields();
   diagnosticsPanel?.render();
+  leaderboardView?.render();
+  renderLeaderboardSettingsRow();
   renderAboutStars();
 }
 
@@ -993,13 +1040,19 @@ function limitsRefreshSummaryLabel(settings) {
     : refreshIntervalLabel(settings.limitsRefreshMs);
 }
 
+// The saved order covers every view; only the settings lists leave out one that is turned off.
+function viewDisplayOptions() {
+  return VIEW_DISPLAY_OPTIONS.filter(({ id }) => id !== 'leaderboard' || state.appInfo?.leaderboardAvailable);
+}
+
 function viewsSummary() {
+  const views = viewDisplayOptions();
   const visible = viewDisplayPreferencesApi.visibleViewCount({
-    views: VIEW_DISPLAY_OPTIONS,
+    views,
     hiddenValue: state.settings?.hiddenViews,
     disabledIds: disabledViewIds()
   });
-  return t('settings.summary.views', { visible, total: VIEW_DISPLAY_OPTIONS.length });
+  return t('settings.summary.views', { visible, total: views.length });
 }
 
 function settingsSectionSummary(section) {
@@ -3747,6 +3800,7 @@ function availableBreakdownIds() {
   const order = ['home', baseBreakdownOrder[0], 'status', 'trends', 'subscriptions', ...baseBreakdownOrder.slice(1)];
   let available = state.settings?.historyEnabled === false ? order.filter((id) => id !== 'trends') : order;
   if (state.settings?.projectsEnabled === false) available = available.filter((id) => id !== 'project');
+  if (state.appInfo?.leaderboardAvailable) available = [...available, 'leaderboard'];
   return [...(limitViewAvailable() ? [...available, 'limits'] : available), ...pluginPageOptions().map(page => page.id)];
 }
 
@@ -6924,8 +6978,8 @@ function fixedPeriodMessageKey(snapshot, breakdown = '') {
 }
 
 const PERIOD_LOADING_KEYS = new Set(['periodRange.loading', 'periodRange.sessionLoading', 'periodRange.projectLoading']);
-// Limits, Subscriptions and Status read nothing from the selected range.
-const PERIOD_INDEPENDENT_VIEWS = new Set(['limits', 'subscriptions', 'status']);
+// Limits, Subscriptions, Leaderboard and Status read nothing from the selected range.
+const PERIOD_INDEPENDENT_VIEWS = new Set(['limits', 'subscriptions', 'leaderboard', 'status']);
 function hidePeriodContentForMessage(message) {
   hideHomeTrendTooltip();
   els.fixedPeriodMessage.textContent = message;
@@ -6990,6 +7044,20 @@ function syncPeriodMenu() {
   }
 }
 
+async function syncSystemMonitor() {
+  const on = state.settings?.systemMonitorEnabled === true;
+  document.getElementById('monitorShareRow').classList.toggle('hidden', !on);
+  if (!on) {
+    window.SystemMonitor?.stop();
+    return;
+  }
+  await import('./systemMonitor/load.mjs');
+  if (!state.settings.systemMonitorEnabled) return;
+  window.SystemMonitor.start();
+  edgeDockComposer?.render();
+  renderHomeIfVisible();
+}
+
 // Built-in Home modules plus the plugin views the user has placed on Home.
 // Only placed views count as known: an active plugin's other views must not be
 // appended to the order the way a newly shipped built-in module would be.
@@ -7004,7 +7072,8 @@ function homeModuleOptions() {
       extra.push({ id, label: view.title, ref: view.ref, pluginName: plugin.name, icon: view.icon });
     }
   }
-  return [...HOME_MODULE_OPTIONS, ...extra];
+  const modules = [...HOME_MODULE_OPTIONS, ...extra];
+  return state.settings?.systemMonitorEnabled === true ? modules : modules.filter(item => item.id !== 'system');
 }
 
 function homeModuleIds() {
@@ -7443,9 +7512,9 @@ function renderHomeLimitModule() {
   // Low-limit colour is opt-in in every layout; the reading and meter length
   // already show how much is left.
   const highlightLow = state.settings?.showHomeLimitBars === true;
-  function applyWarning(metric, value, remainingPercent) {
+  function applyWarning(metric, value, window) {
     if (!highlightLow) return;
-    const warning = homeOverviewApi.limitWarning(remainingPercent);
+    const warning = homeOverviewApi.limitWarning(homeOverviewApi.limitStatusPercent(window));
     if (warning === 'exhausted') {
       value.classList.add('home-limit-value-critical');
       metric.classList.add('is-exhausted');
@@ -7543,7 +7612,7 @@ function renderHomeLimitModule() {
         value.setAttribute('data-limit-motion-value', String(readingPercent));
         value.setAttribute('data-limit-motion-text', value.textContent);
       }
-      applyWarning(metric, value, remainingPercent);
+      applyWarning(metric, value, window);
       // An untouched window needs no attention, so it steps back.
       if (remainingPercent === 100 && !fixedValue) metric.classList.add('is-untouched');
       let reading = value;
@@ -7553,15 +7622,15 @@ function renderHomeLimitModule() {
         reading.className = 'home-limit-window-value';
         reading.append(value, info);
       }
-      // Money and fixed labels retain a remaining meter; only percentage
-      // labels follow the global used/remaining display preference.
+      // Plugin percentage meters follow the display mode while Home keeps
+      // their balance labels in money.
       const meterPercent = window.showMeter !== false ? remainingPercent : null;
       if (meterPercent != null) {
         // A groove whose fill brightens toward a lit tail. The ghost is the
         // just-used chunk while it drains (limits/homeMotion.js).
         const track = document.createElement('div');
         track.className = 'home-limit-track';
-        const percentUsed = showUsed && !fixedValue;
+        const percentUsed = showUsed && (!fixedValue || window.creditsDisplay === 'percent');
         const fillPercent = Math.max(0, Math.min(100, limitFillPercent(meterPercent, null, percentUsed)));
         track.setAttribute('data-limit-fill', String(fillPercent));
         track.style.setProperty('--home-limit-fill', `${fillPercent}%`);
@@ -7671,7 +7740,7 @@ function renderClassicHomeLimits(module, body, rows, showBars, applyWarning) {
       value.className = 'home-list-value';
       value.textContent = window.value || formatHomeLimitWindowValue(window, showUsed);
       const remainingPercent = optionalFiniteNumber(window.remainingPercent);
-      applyWarning(metric, value, remainingPercent);
+      applyWarning(metric, value, window);
       const info = limitWindowsView.limitDetailInfoNode(window.detailEntries);
       if (info) {
         const right = document.createElement('span');
@@ -7682,10 +7751,9 @@ function renderClassicHomeLimits(module, body, rows, showBars, applyWarning) {
         line.append(label, value);
       }
       metric.append(line);
-      // Money and fixed labels retain a remaining meter; only percentage
-      // labels follow the global used/remaining display preference.
       if (showBars && window.showMeter !== false && remainingPercent != null) {
-        const fillPercent = limitFillPercent(remainingPercent, null, showUsed && !isCreditsWindow(window) && !window.value);
+        const percentUsed = showUsed && (window.creditsDisplay === 'percent' || (!isCreditsWindow(window) && !window.value));
+        const fillPercent = limitFillPercent(remainingPercent, null, percentUsed);
         const tone = window.kind === 'session' || window.kind === 'daily' ? 0.95 : 0.68;
         const meter = limitWindowsView.limitMeterNode(row.color, fillPercent, tone);
         meter.setAttribute('aria-hidden', 'true');
@@ -8416,6 +8484,32 @@ function renderHomeSubscriptionsModule() {
   return widgetSubscriptions.renderHome(subscriptionList(), subscriptionApi.todayString(), count);
 }
 
+// The meter keeps its own element across reconciles and opens the System
+// window, which has no view in the main window.
+function renderHomeSystemModule() {
+  if (!window.SystemMonitor) return null;
+  const { module, body } = homeModuleShell('system', t('home.system'));
+  module.tabIndex = 0;
+  module.setAttribute('role', 'button');
+  const open = () => window.tokenMonitor.openSystemMetric('sysCpu');
+  module.addEventListener('click', open);
+  module.addEventListener('keydown', (event) => {
+    if (event.target !== module || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    open();
+  });
+  body.append(window.SystemMonitor.meter('home'));
+  return module;
+}
+
+// The panel shows only in its own mode, so no other view has to hide it.
+function syncLeaderboardMode() {
+  const active = state.breakdown === 'leaderboard';
+  els.shell.classList.toggle('leaderboard-mode', active);
+  els.leaderboardPanel?.classList.toggle('hidden', !active);
+  if (!active) leaderboardView?.hide();
+}
+
 function renderSubscriptionsPanel() {
   if (!els.subscriptionsPanel) return;
   const scope = ['month', 'year', 'all'].includes(state.subscriptionsHeroScope) ? state.subscriptionsHeroScope : 'month';
@@ -8454,7 +8548,7 @@ function renderHome() {
     empty.append(title, body, action);
     const current = els.homePanel.querySelector('.home-empty');
     if (current) rendererDom.reconcile(current, empty);
-    else els.homePanel.replaceChildren(rendererDom.reconcile(null, empty));
+    else els.homePanel.replaceChildren(els.recapCard, rendererDom.reconcile(null, empty));
     updateHomeActivity();
     return;
   }
@@ -8465,6 +8559,7 @@ function renderHome() {
     let node;
     if (id === 'limits') node = renderHomeLimitModule();
     else if (id === 'subscriptions') node = renderHomeSubscriptionsModule();
+    else if (id === 'system') node = renderHomeSystemModule();
     else if (state.periodLoadingReason && heldTitles[id]) {
       node = homeGhostModule(id, t(heldTitles[id]), id, {
         reason: state.periodLoadingReason,
@@ -8490,7 +8585,7 @@ function renderHome() {
   // pushes must not discard focused drafts or cancel captured drawing gestures.
   // A module-level selector places author controls beside the module. Reorder
   // those outlets with their anchor instead of moving them back after rendering.
-  const ordered = nodes.flatMap(node => [node, ...pluginContent?.nodesFor(node) || []]);
+  const ordered = [els.recapCard, ...nodes.flatMap(node => [node, ...pluginContent?.nodesFor(node) || []])];
   ordered.forEach((node, index) => {
     const current = els.homePanel.children[index];
     if (node === current) return;
@@ -8554,7 +8649,9 @@ function setRendererSettings(next) {
   const previousLocale = currentLocale();
   const detailCompactChanged = (state.settings?.detailTokensUseCompactUnits === true) !== (next.detailTokensUseCompactUnits === true);
   const detailUnitsChanged = (state.settings?.compactTokenUnits === 'localized') !== (next.compactTokenUnits === 'localized');
+  const monitorChanged = state.settings?.systemMonitorEnabled !== next.systemMonitorEnabled;
   state.settings = next;
+  if (monitorChanged) void syncSystemMonitor();
   const localeChanged = previousLocale !== currentLocale();
   if (next.periodTabOrder?.length) ensureVisiblePeriod(next.periodTabOrder);
   else if (restoringPeriodTabs && fixedPeriodRangesApi.slotForSelection(state.period) === 'month') {
@@ -8624,7 +8721,7 @@ function renderMainPluginContent() {
   const target = `main.${state.breakdown}.content`;
   pluginContent.retain(visible ? [target, 'main.navigation.content'] : []);
   if (!visible || state.breakdown.startsWith('plugin:')) return;
-  const roots = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, status: els.serviceStatusPanel };
+  const roots = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, leaderboard: els.leaderboardPanel, status: els.serviceStatusPanel };
   const native = state.breakdown === 'session' && state.openSession ? els.sessionDetail : roots[state.breakdown] || els.breakdown;
   pluginContent.render(target, native, {
     surface: 'page', period: state.period, source: state.settings?.hubMode, stats: state.stats,
@@ -8646,15 +8743,16 @@ function renderStatsPending() {
   els.shell.classList.toggle('session-mode', state.breakdown === 'session');
   els.shell.classList.toggle('home-mode', state.breakdown === 'home');
   els.shell.classList.toggle('subscriptions-mode', state.breakdown === 'subscriptions');
+  syncLeaderboardMode();
   renderViewSwitcher();
-  els.viewBackRow?.classList.toggle('hidden', state.breakdown === 'home' || !state.homeReturnVisible);
-  const panels = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, status: els.serviceStatusPanel };
+  const panels = { home: els.homePanel, limits: els.limitsPanel, trends: els.trendsPanel, subscriptions: els.subscriptionsPanel, leaderboard: els.leaderboardPanel, status: els.serviceStatusPanel };
   for (const [id, panel] of Object.entries(panels)) panel?.classList.toggle('hidden', id !== state.breakdown);
   els.breakdown.classList.toggle('hidden', Boolean(panels[state.breakdown]));
   if (state.breakdown === 'home') renderHome();
   else if (state.breakdown === 'limits') renderLimits();
   else if (state.breakdown === 'trends') renderTrends();
   else if (state.breakdown === 'subscriptions') renderSubscriptionsPanel();
+  else if (state.breakdown === 'leaderboard') leaderboardView?.show();
   else if (state.breakdown === 'status') { ensureServiceStatusTicker(); renderServiceStatus(); }
   else renderPeriodLoadingRows(state.periodLoadingReason);
 }
@@ -8667,6 +8765,7 @@ function renderAppContent({ fromSearch = false } = {}) {
   }
   state.searchRowsCache = null;
   ensureBreakdownVisible();
+  els.backHomeButton?.classList.toggle('hidden', state.breakdown === 'home' || !state.homeReturnVisible);
   if (state.breakdown !== 'session') sessionRowLabelCache.entries = null;
   loadReasonixSessionList();
   syncSessionSearchChrome();
@@ -8677,15 +8776,17 @@ function renderAppContent({ fromSearch = false } = {}) {
   const pluginPage = pluginMainPages?.render(pluginPageOptions(), state.breakdown) || false;
   els.shell.classList.toggle('plugin-page-mode', pluginPage);
   if (pluginPage) {
+    syncLeaderboardMode();
     stopHomeSessionRepaint(); stopSessionStatusRepaint(); stopServiceStatusTicker(); hideHomeActivityTooltip(); hideHomeTrendTooltip();
     cancelNumberAnimation();
     state.openSession = null;
     for (const panel of [els.homePanel, els.breakdown, els.limitsPanel, els.trendsPanel, els.subscriptionsPanel, els.serviceStatusPanel,
-      els.sessionDetail, els.sessionDetailHead, els.sessionPagerHost, els.sessionSearchHost, els.toolDetailFooter, els.projectBreakdownFooter, els.fixedPeriodMessage, els.viewBackRow]) panel?.classList.add('hidden');
+      els.sessionDetail, els.sessionDetailHead, els.sessionPagerHost, els.sessionSearchHost, els.toolDetailFooter, els.projectBreakdownFooter, els.fixedPeriodMessage, els.backHomeButton]) panel?.classList.add('hidden');
     els.shell.classList.remove('home-mode', 'session-mode');
     renderViewSwitcher(); signalContentReady();
     return;
   }
+  placeListActions();
   if (!state.stats) {
     renderStatsPending();
     return;
@@ -8756,6 +8857,7 @@ function renderAppContent({ fromSearch = false } = {}) {
   if (messageKey && !state.periodLoadingReason) {
     // Leaving Subscriptions for a held view still swaps its scope tabs back.
     els.shell.classList.toggle('subscriptions-mode', state.breakdown === 'subscriptions');
+    syncLeaderboardMode();
     els.sessionSortToggle.classList.add('hidden');
     els.sessionSearchToggle.classList.add('hidden');
     els.sessionSearchHost.classList.add('hidden');
@@ -8803,9 +8905,9 @@ function renderAppContent({ fromSearch = false } = {}) {
   els.shell.classList.toggle('session-mode', state.breakdown === 'session');
   els.shell.classList.toggle('home-mode', state.breakdown === 'home');
   els.shell.classList.toggle('subscriptions-mode', state.breakdown === 'subscriptions');
+  syncLeaderboardMode();
   syncSessionSearchChrome();
   if (state.breakdown !== 'session' || state.openSession) els.sessionPagerHost.classList.add('hidden');
-  els.viewBackRow?.classList.toggle('hidden', state.breakdown === 'home' || !state.homeReturnVisible);
   // Leaving Home only CSS-hides the panel, so its charts may not see pointerleave.
   if (state.breakdown !== 'home') { hideHomeActivityTooltip(); hideHomeTrendTooltip(); }
   if (state.breakdown !== 'trends') hideTrendTooltip();
@@ -8843,6 +8945,9 @@ function renderAppContent({ fromSearch = false } = {}) {
     els.serviceStatusPanel?.classList.add('hidden');
     els.subscriptionsPanel?.classList.remove('hidden');
     renderSubscriptionsPanel();
+  } else if (state.breakdown === 'leaderboard') {
+    for (const panel of [els.homePanel, els.breakdown, els.limitsPanel, els.trendsPanel, els.subscriptionsPanel, els.serviceStatusPanel]) panel?.classList.add('hidden');
+    leaderboardView?.show();
   } else if (state.breakdown === 'status') {
     els.homePanel.classList.add('hidden');
     els.breakdown.classList.add('hidden');
@@ -9889,6 +9994,7 @@ function applyFloatingBubbleState(payload = {}, options = {}) {
   document.documentElement.classList.toggle('floating-bubble-collapsed-right', side === 'right');
   document.body.classList.toggle('floating-bubble-collapsed-left', side === 'left');
   document.body.classList.toggle('floating-bubble-collapsed-right', side === 'right');
+  if (wasCollapsed !== state.floatingBubble.collapsed) leaderboardView?.visibilityChanged();
   // Suspend an open subscription sheet popover while collapsed to the bubble so
   // its top-layer dialog and scrim never cover the bubble's expand button, and
   // restore it on expansion without disturbing the draft or its write base.
@@ -9903,6 +10009,8 @@ function applyFloatingBubbleState(payload = {}, options = {}) {
       }
     }
   }
+  // The recap invitation would cover it too, and is a card on Home afterwards.
+  if (state.floatingBubble.collapsed) recapInvite.putAside();
   const title = t('floatingBubble.expand');
   if (els.floatingBubbleTab) {
     els.floatingBubbleTab.setAttribute('aria-label', title);
@@ -11434,12 +11542,14 @@ let settingsDomSyncPending = false;
 // checked state is kept in settings so the preference survives the excursion.
 function syncHideAppIconControl(showTrayIcon, trayMode) {
   if (!els.hideAppIconInput) return;
-  // Windows drops the entry through setSkipTaskbar() and macOS through the
-  // accessory activation policy. Electron exposes neither on Linux — the
-  // toggle would save and change nothing — so the row is not offered there,
-  // and starts hidden until appInfo says which platform this is.
+  // Windows drops the entry through setSkipTaskbar(), macOS through the
+  // accessory activation policy, and Linux X11/XWayland through EWMH
+  // _NET_WM_STATE_SKIP_TASKBAR (native Wayland keeps the row hidden). The row
+  // starts hidden until appInfo reports whether this environment supports it.
   const platform = state.appInfo?.platform;
-  const supported = platform === 'win32' || platform === 'darwin';
+  const supported = typeof state.appInfo?.skipTaskbarSupported === 'boolean'
+    ? state.appInfo.skipTaskbarSupported
+    : (platform === 'win32' || platform === 'darwin');
   const applies = supported && showTrayIcon && !trayMode;
   els.hideAppIconInput.checked = applies && state.settings.hideAppIcon === true;
   els.hideAppIconRow?.classList.toggle('hidden', !applies);
@@ -11647,6 +11757,7 @@ function syncSettingsForm() {
   );
   els.swapSettingsRefreshInput.checked = state.settings.settingsInTitlebar === true;
   els.discordRpcInput.checked = Boolean(state.settings.discordRpcEnabled);
+  document.getElementById('systemMonitorInput').checked = state.settings.systemMonitorEnabled === true;
   els.floatingBubbleInput.checked = state.settings.floatingBubbleEnabled === true;
   const floatingBubbleTrigger = state.settings.floatingBubbleTrigger === 'hover' ? 'hover' : 'click';
   for (const input of els.floatingBubbleTriggerInputs || []) input.checked = input.value === floatingBubbleTrigger;
@@ -11740,11 +11851,13 @@ function disabledViewIds() {
   if (state.settings?.historyEnabled === false) ids.push('trends');
   if (state.settings?.projectsEnabled === false) ids.push('project');
   if (!limitViewAvailable()) ids.push('limits');
+  if (!state.appInfo?.leaderboardAvailable) ids.push('leaderboard');
   return ids;
 }
 
 function hiddenHomeModuleSet() {
-  return new Set(homeModulePreferencesApi.normalizeHiddenHomeModules(state.settings?.hiddenHomeModules, homeModuleOptions()).split(',').filter(Boolean));
+  return new Set(homeModulePreferencesApi.normalizeHiddenHomeModules(state.settings?.hiddenHomeModules,
+    HOME_MODULE_OPTIONS, state.settings?.systemMonitorEnabled === true).split(',').filter(Boolean));
 }
 
 function hiddenHomeLimitProviderSet() {
@@ -11912,10 +12025,7 @@ function createMainPreferenceRowDrag({ kind, rowSelector, idKey, settingKey, get
         merged = settingsListFilterApi.mergeSubsetOrder(savedOrder, order.filter((id) => shown.includes(id)));
       }
       if (kind === 'homeModule') {
-        const visible = new Set(order);
-        let index = 0;
-        merged = homeModulePreferencesApi.normalizeHomeModuleOrder(state.settings?.homeModuleOrder, HOME_MODULE_OPTIONS)
-          .map((id) => visible.has(id) ? order[index++] : id);
+        merged = mergeHomeOrder(order);
       }
       const value = merged.join(',');
       state.settings = { ...state.settings, [settingKey]: value };
@@ -12061,7 +12171,7 @@ function renderViewPreferences() {
   // repaint during a drag is held until the controller lands or aborts.
   if (deferMainPreferenceRender()) return;
   const disabled = new Set(disabledViewIds());
-  const views = viewDisplayPreferencesApi.orderedViews(VIEW_DISPLAY_OPTIONS, effectiveViewDisplayOrderValue());
+  const views = viewDisplayPreferencesApi.orderedViews(viewDisplayOptions(), effectiveViewDisplayOrderValue());
   const hasCustomOrder = viewDisplayPreferencesApi.hasCustomViewDisplayOrder(state.settings?.viewDisplayOrder);
   if (els.resetViewDisplayOrderButton) els.resetViewDisplayOrderButton.disabled = !hasCustomOrder;
   const shownIds = new Set(shownViewDisplayOrder().shown);
@@ -14034,7 +14144,9 @@ function renderToolPreferencesNow() {
     trackInput.indeterminate = id === 'qoder' && qoderTracking.mixed;
     trackInput.setAttribute('aria-label', t('settings.tools.trackClient', { name: label }));
     trackInput.addEventListener('change', () => { state.settingsListMotion = { kind: 'client', id, enabled: trackInput.checked }; });
-    trackInput.addEventListener('change', id === 'qoder' ? () => onQoderTrackingToggle(trackInput.checked) : onToolTrackingToggle);
+    trackInput.addEventListener('change', id === 'qoder' ? () => onQoderTrackingToggle(trackInput.checked)
+      : id === 'cursor' ? () => legacyAccountOwners.cursor.onTrackToggle(trackInput, onToolTrackingToggle)
+        : onToolTrackingToggle);
     // The drag handle is gone, so the switch carries the keyboard reorder
     // shortcuts. A checkbox has no native arrow-key behaviour, so the existing
     // key bindings transfer unchanged. Only the tracked group is ordered.
@@ -15287,9 +15399,15 @@ async function onHomeModuleVisibilityToggle(moduleId) {
   renderHomeIfVisible();
 }
 
+// Reorder only visible options, preserving the slots of disabled features and plugins.
+function mergeHomeOrder(order) {
+  const full = homeModulePreferencesApi.normalizeHomeModuleOrder(state.settings?.homeModuleOrder, HOME_MODULE_OPTIONS);
+  return settingsListFilterApi.mergeSubsetOrder(full, order);
+}
+
 async function onHomeModuleMove(moduleId, direction) {
   const next = homeModulePreferencesApi.moveHomeModuleOrder(state.settings?.homeModuleOrder, homeModuleOptions(), moduleId, direction);
-  await saveSettings({ homeModuleOrder: next });
+  await saveSettings({ homeModuleOrder: mergeHomeOrder(next.split(',')).join(',') });
   renderHomeIfVisible();
 }
 
@@ -15297,7 +15415,7 @@ async function onHomeModuleReorder(moduleId, targetIndex) {
   const current = homeModulePreferencesApi.normalizeHomeModuleOrder(state.settings?.homeModuleOrder, homeModuleOptions()).join(',');
   const next = homeModulePreferencesApi.reorderHomeModuleOrder(state.settings?.homeModuleOrder, homeModuleOptions(), moduleId, targetIndex);
   if (next === current) return;
-  await saveSettings({ homeModuleOrder: next });
+  await saveSettings({ homeModuleOrder: mergeHomeOrder(next.split(',')).join(',') });
   renderHomeIfVisible();
 }
 
@@ -15470,7 +15588,6 @@ async function saveSettings(patch, syncContentBase) {
     next = await window.tokenMonitor.updateSettings(syncContentForm?.decoratePatch(patch, syncContentBase) || patch);
   } catch (error) {
     pendingSettingsPatches.delete(patch);
-    syncContentForm?.reportSettingsError(error);
     setSyncContentEditError(patch, error);
     console.error('Could not persist settings:', error);
     try { state.settings = await window.tokenMonitor.getSettings(); } catch (_) {}
@@ -15886,6 +16003,7 @@ async function init() {
   if (!systemUiThemeSeeded) state.systemDarkUi = state.appInfo?.systemDarkUi === true;
   if (els.aboutVersion) els.aboutVersion.textContent = state.appInfo?.version ? `v${state.appInfo.version}` : '—';
   state.settings = await window.tokenMonitor.getSettings();
+  if (state.settings.systemMonitorEnabled === true) void syncSystemMonitor();
   if (state.settings.periodTabOrder?.length) ensureVisiblePeriod(state.settings.periodTabOrder);
   await refreshAccountSlotPanels();
   // Local appearance is sufficient for first reveal. Plugin discovery, sync,
@@ -16775,6 +16893,9 @@ els.swapSettingsRefreshInput.addEventListener('change', () => {
   void saveAppearanceFromControls();
 });
 els.discordRpcInput.addEventListener('change', saveAppearanceFromControls);
+document.getElementById('systemMonitorInput').addEventListener('change', event => {
+  void saveSettings({ systemMonitorEnabled: event.target.checked });
+});
 els.windowBehaviorInput.addEventListener('change', () => saveSettings({ windowBehavior: els.windowBehaviorInput.value }));
 els.keepAboveTaskbarInput?.addEventListener('change', () => saveSettings({ keepAboveTaskbar: els.keepAboveTaskbarInput.checked }));
 els.floatingBubbleInput.addEventListener('change', () => {
@@ -17174,6 +17295,7 @@ els.refreshButton.addEventListener('click', () => {
       reasonixSessionList = null;
       loadReasonixSessionList();
     }
+    if (state.breakdown === 'leaderboard') void leaderboardView?.refresh();
     refreshStats({ force: true, feedback: true });
   }
 });
@@ -17427,6 +17549,51 @@ function renderConnectionStatus(surface = visibleStatsSurface()) {
   if (isSettingsSurfaceVisible()) renderSyncPanel();
 }
 
+const recapPicture = (id) => window.TokenMonitorRecapInvite.createPicture(document.getElementById(id), {
+  // The recap colours particles by tool, so the invitation uses the busiest ones.
+  getColors: () => Object.entries(state.stats?.periods?.allTime?.clients || {})
+    .sort((a, b) => b[1] - a[1]).slice(0, 3).map(([id]) => clientColors[id]).filter(Boolean),
+  reduceMotion: prefersReducedMotion
+});
+const recapInvite = window.TokenMonitorRecapInvite.create({
+  dialog: document.getElementById('recapInvite'),
+  dialogPicture: recapPicture('recapInvitePicture'),
+  play: document.getElementById('recapInvitePlay'),
+  later: document.getElementById('recapInviteLater'),
+  card: els.recapCard,
+  cardPicture: recapPicture('recapCardPicture'),
+  cardPlay: document.getElementById('recapCardPlay'),
+  cardDismiss: document.getElementById('recapCardDismiss'),
+  present(kind) {
+    const board = kind === 'leaderboard';
+    const dialog = document.getElementById('recapInvite');
+    dialog.setAttribute('aria-describedby', board ? 'recapInviteCopy leaderboardInvitePrivacy' : 'recapInviteCopy');
+    for (const root of [dialog, els.recapCard]) {
+      root.classList.toggle('leaderboard-invite', board);
+      for (const label of root.querySelectorAll('[data-recap-key]')) {
+        label.dataset.i18n = board ? label.dataset.leaderboardKey : label.dataset.recapKey;
+        label.textContent = t(label.dataset.i18n);
+      }
+    }
+  },
+  api: {
+    due: window.tokenMonitor.widgetInvite.due,
+    leaderboardShown: window.tokenMonitor.widgetInvite.leaderboardShown,
+    onSettled: window.tokenMonitor.widgetInvite.onSettled,
+    open(kind) {
+      if (kind === 'leaderboard') openViewFromTray('leaderboard');
+      else void window.tokenMonitor.recap.open();
+    },
+    later: window.tokenMonitor.recap.later,
+    seen(kind) {
+      if (kind === 'leaderboard') window.tokenMonitor.widgetInvite.dismissLeaderboard();
+      else window.tokenMonitor.recap.seen();
+    }
+  },
+  isClear: () => Boolean(state.stats) && visibleStatsSurface() === 'main' && !isSettingsPanelOpen() && !document.querySelector(':modal, :popover-open'),
+  historySource: () => JSON.stringify([state.settings?.hubMode, state.settings?.hubUrl, state.settings?.historyEnabled, state.settings?.hiddenViews])
+});
+
 function renderStatsUpdate() {
   const surface = visibleStatsSurface();
   renderConnectionStatus(surface);
@@ -17455,7 +17622,10 @@ function renderStatsUpdate() {
 
 const statsRenderScheduler = statsRenderSchedulerApi.createStatsRenderScheduler({
   isHidden: isRendererWindowHidden,
-  render: renderStatsUpdate
+  render: () => {
+    renderStatsUpdate();
+    void recapInvite.consider();
+  }
 });
 // Only TOTAL sessions and projects need the full history.
 // Settings' archived count is counted in main (requestArchivedSessionCount), and
@@ -17511,6 +17681,7 @@ window.tokenMonitor.onWindowVisibilityPush?.((visible) => {
   if (!visible) hideTrendTooltip();
   state.windowVisible = visible;
   legacyAccountOwners?.antigravity.syncSwitcherVisibility();
+  leaderboardView?.visibilityChanged();
   handleWindowVisibilityChange();
 });
 window.tokenMonitor.onWindowSummoned(() => windowActivationFocus.summon());
@@ -19468,7 +19639,8 @@ function renderCustomPricing() {
   const removeLabel = t('settings.customPricing.remove');
   const emptyLabel = t('settings.customPricing.empty');
   const rows = overrides.map(override => ({ override, meta: customPricingMeta(override) }));
-  const rowsKey = JSON.stringify([rows, pricingBase?.identity, pricingBase?.revisions?.customPricing,
+  const busy = document.getElementById('customPricingSaveButton').disabled;
+  const rowsKey = JSON.stringify([rows, busy, pricingBase?.identity, pricingBase?.revisions?.customPricing,
     editLabel, removeLabel, emptyLabel, t('settings.collection.modelActions')]);
   if (rowsKey === customPricingRowsKey) return;
   customPricingRowsKey = rowsKey;
@@ -19500,17 +19672,31 @@ function renderCustomPricing() {
     main.append(name, meta);
     const menu = window.TokenMonitorModelAliasForm.createModelSettingsMenu(document, {
       label: t('settings.collection.modelActions', { model: ov.modelId }),
+      disabled: busy,
       editLabel,
       removeLabel,
       edit: openEditor,
       remove: async () => {
         const next = customPricingFormApi.removeOverride(overrides, ov.modelId);
-        try { await saveSettings({ customModelPricing: next }, pricingBase); } catch (_) { return; }
-        renderCustomPricing();
+        try { await persistCustomPricing(next, pricingBase); } catch (_) { return; }
       }
     });
     row.append(main, menu);
     listEl.append(row);
+  }
+}
+
+// Both actions replace the whole list. Keep row editing available during a
+// write, but don't submit a second list until settings reflect the first.
+async function persistCustomPricing(entries, base) {
+  const saveButton = document.getElementById('customPricingSaveButton');
+  saveButton.disabled = true;
+  renderCustomPricing();
+  try {
+    await saveSettings({ customModelPricing: entries }, base);
+  } finally {
+    saveButton.disabled = false;
+    renderCustomPricing();
   }
 }
 
@@ -19544,6 +19730,7 @@ function setupCustomPricingUI() {
     [cacheWriteEl, 'cacheWritePerM'], [cacheWrite1hEl, 'cacheWrite1hPerM']
   ];
   let lookupRevision = 0;
+  let draftRevision = 0;
   let pricingEdit = null;
   const editedFields = new Set();
   const hintEl = document.getElementById('customPricingHint');
@@ -19557,6 +19744,7 @@ function setupCustomPricingUI() {
   const selectedModelId = () => (select.value === '__manual__' ? manualInput.value.trim() : select.value);
 
   const resetForm = () => {
+    draftRevision += 1;
     lookupRevision += 1;
     editedFields.clear();
     advanced.open = false;
@@ -19592,6 +19780,8 @@ function setupCustomPricingUI() {
 
   const closeForm = () => {
     // Keep the fields in place while the form collapses.
+    pricingEdit = null;
+    draftRevision += 1;
     lookupRevision += 1;
     help.close();
     customPricingDisclosure.setOpen(false);
@@ -19627,12 +19817,14 @@ function setupCustomPricingUI() {
 
   addButton.addEventListener('click', () => {
     if (saveButton.disabled) return;
-    if (pricingEdit?.adding && !form.classList.contains('hidden')) closeForm();
+    if (pricingEdit?.adding) closeForm();
     else openCustomPricingForm();
   });
   cancelButton.addEventListener('click', closeForm);
+  manualInput.addEventListener('input', () => { draftRevision += 1; });
 
   select.addEventListener('change', async () => {
+    draftRevision += 1;
     const revision = ++lookupRevision;
     editedFields.clear();
     advanced.open = false;
@@ -19678,6 +19870,7 @@ function setupCustomPricingUI() {
     const writeDescription = el === cacheWrite1hEl ? ' customPricingWriteNote' : '';
     el.setAttribute('aria-describedby', 'customPricingRateUnits customPricingCoverageNote customPricingHint customPricingError' + writeDescription);
     el.addEventListener('input', () => {
+      draftRevision += 1;
       editedFields.add(key);
       updateApproximation(el);
     });
@@ -19694,16 +19887,17 @@ function setupCustomPricingUI() {
       showError(t('settings.customPricing.errorNoPrice'));
       return;
     }
-    const next = customPricingFormApi.upsertOverride(pricingEdit?.entries || [], entry);
-    saveButton.disabled = true;
+    const submittedRevision = draftRevision;
+    // Synced edits must submit the collection paired with their opening revision.
+    // Local edits merge into the latest list, including intervening deletions.
+    const entries = syncContentForm?.status()?.enabled?.customPricing ? pricingEdit.entries : state.settings?.customModelPricing;
+    const next = customPricingFormApi.upsertOverride(entries, entry);
     try {
-      await saveSettings({ customModelPricing: next }, pricingEdit?.base);
-      closeForm();
-      renderCustomPricing();
+      await persistCustomPricing(next, pricingEdit.base);
+      if (draftRevision === submittedRevision) closeForm();
     } catch (error) {
+      if (draftRevision !== submittedRevision) return;
       showError(t(window.TokenMonitorSyncContentForm.isConflictError(error) ? 'settings.sync.content.conflict' : 'settings.customPricing.saveFailed'));
-    } finally {
-      saveButton.disabled = false;
     }
   });
 

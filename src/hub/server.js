@@ -35,6 +35,7 @@ const { CURRENCY_CODES, normalizeCurrency } = require('../shared/currency');
 const { currentHubBuild } = require('../shared/hubBuildIdentity');
 const {
   SSE_BACKLOG_LIMIT_BYTES,
+  devicesForRequest,
   encodeSseEvent,
   prepareSseFanout,
   sseClientKinds,
@@ -209,6 +210,7 @@ function createHub({
     }
     queueStatsBroadcast('fixed-ranges');
   }
+  const systemReadings = require('../shared/system/readings').createReadings();
   const bindHost = resolveBindHost(host, secret);
   const uploadBaselines = createUploadBaselines();
   let persistTimer = null;
@@ -666,9 +668,22 @@ function createHub({
       }
     }
 
+    if (url.pathname === '/api/system') {
+      if (!secret) return sendJson(res, 403, { error: 'secret_required' });
+      if (req.method === 'GET') return sendJson(res, 200, { devices: systemReadings.list() });
+      if (req.method === 'PUT') {
+        try {
+          if (systemReadings.put(await readJsonBody(req, 4096))) return sendJson(res, 200, { ok: true, watched: systemReadings.watched() });
+        } catch (error) {
+          if (error.code === 'payload_too_large') return sendJson(res, 413, { error: 'payload_too_large' });
+        }
+        return sendJson(res, 400, { error: 'invalid_reading' });
+      }
+    }
+
     if (req.method === 'GET' && url.pathname === '/api/stats') return sendJson(res, 200, getStats());
     if (req.method === 'GET' && url.pathname === '/api/devices') {
-      return sendJson(res, 200, projectLimitPlanLabels({ devices: getDevices() }, getSyncSettings('limitAccountPresentation').value));
+      return sendJson(res, 200, projectLimitPlanLabels({ devices: devicesForRequest(getDevices(), url.searchParams) }, getSyncSettings('limitAccountPresentation').value));
     }
     if (req.method === 'GET' && url.pathname === '/api/history') return sendJson(res, 200, getHistory());
 
