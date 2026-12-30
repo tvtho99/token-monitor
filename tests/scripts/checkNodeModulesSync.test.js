@@ -250,6 +250,27 @@ test('returns inSync false when an installed package directory is missing packag
   assert.match(result.reason, /node_modules\/tokscale/);
 });
 
+test('returns inSync false when on-disk package.json version diverges from lockfile metadata', (t) => {
+  const { root } = createFixture(t);
+  writeJson(path.join(root, 'node_modules', '@tokscale', 'cli-win32-x64-msvc', 'package.json'), {
+    name: '@tokscale/cli-win32-x64-msvc',
+    version: '4.24.0'
+  });
+
+  const result = checkNodeModulesSync({ root, platform: 'win32', arch: 'x64', expectedBin: 'electron-builder.cmd' });
+  assert.equal(result.inSync, false);
+  assert.match(result.reason, /@tokscale\/cli-win32-x64-msvc on-disk version mismatch: installed 4\.24\.0, expected 4\.25\.0/);
+});
+
+test('returns inSync false when on-disk package.json is invalid JSON', (t) => {
+  const { root } = createFixture(t);
+  fs.writeFileSync(path.join(root, 'node_modules', 'koffi', 'package.json'), '{not-json');
+
+  const result = checkNodeModulesSync({ root, platform: 'win32', arch: 'x64', expectedBin: 'electron-builder.cmd' });
+  assert.equal(result.inSync, false);
+  assert.match(result.reason, /node_modules\/koffi.*Failed to parse/);
+});
+
 test('returns inSync false when package.json dependencies diverge from package-lock.json', (t) => {
   const { root, pkgJson } = createFixture(t);
   writeJson(path.join(root, 'package.json'), {

@@ -128,8 +128,15 @@ function checkNodeModulesSync({
     }
 
     const diskPkgJson = path.join(root, ...pkgPath.split('/'), 'package.json');
-    if (!fs.existsSync(diskPkgJson)) {
-      return { inSync: false, reason: `${pkgPath} is missing on disk at ${diskPkgJson}` };
+    const diskPkgResult = readJsonFile(diskPkgJson);
+    if (diskPkgResult.error) {
+      return { inSync: false, reason: `${pkgPath} is missing or unreadable on disk: ${diskPkgResult.error}` };
+    }
+    if (lockEntry.version && diskPkgResult.data.version !== lockEntry.version) {
+      return {
+        inSync: false,
+        reason: `${pkgPath} on-disk version mismatch: installed ${diskPkgResult.data.version}, expected ${lockEntry.version}`
+      };
     }
   }
 
