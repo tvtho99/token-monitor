@@ -102,6 +102,14 @@
         controlState.error = message;
         options.onSwitchFailure?.(message, accountId);
       } else {
+        if (result.partial && result.orcaWarning) {
+          const key = `limits.codex.orcaPartial.${result.orcaWarning}`;
+          const translated = translate(key);
+          const message = translated && translated !== key ? translated : translate('limits.codex.orcaPartial.default');
+          controlState.errorAccountId = accountId;
+          controlState.error = message;
+          options.onSwitchFailure?.(message, accountId);
+        }
         try {
           await options.onSwitchSuccess?.(result, accountId);
         } catch (error) {

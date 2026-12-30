@@ -139,6 +139,8 @@ On Windows, login and quota RPC try the standalone `codex.exe` on `PATH` before 
 
 Switching the system account rewrites the live auth material for the selected workspace. The write is atomic and identity-checked; UI controls serialize the operation and refresh only after it settles. Managed credentials remain in the main-process store.
 
+After a successful `~/.codex` switch (inside the same process-wide switch guard), Token Monitor also updates the Orca Codex selection via `orca account select --agent codex --account <uuid|system> --json` when Orca is installed and `orcaAccountSyncEnabled` is enabled. Matching uses Codex email plus workspace; an unmatched account selects `system`, and ambiguous matches select nothing. Running Codex processes are not closed. If Orca cannot be updated or confirmed, the `~/.codex` switch is kept (no rollback) and the initiating surface reports a partial warning.
+
 ## Reset forecast
 
 The optional reset forecast is display enrichment from `codex-resets.com`, not quota authority. Its `active_watch.level: strong` signal can be valid with a null chance percentage; the expiry remains the validity boundary. It has independent success/error cache durations and bounded fetch time. A forecast failure must not alter the provider's real windows.

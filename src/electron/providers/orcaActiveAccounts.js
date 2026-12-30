@@ -84,6 +84,7 @@ function createOrcaActiveAccountsOwner({
   let keys = { ...EMPTY_KEYS };
   let resolved = { codex: null, claude: null, antigravity: null };
   let inflight = null;
+  let generation = 0;
 
   function apply(nextResolved) {
     resolved = nextResolved;
@@ -96,16 +97,25 @@ function createOrcaActiveAccountsOwner({
     return { ...keys };
   }
 
+  function applySnapshot(snapshot) {
+    generation++;
+    return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled() }));
+  }
+
   function refresh() {
     if (inflight) return inflight;
     if (!isEnabled()) {
+      generation++;
       return Promise.resolve(apply({ codex: null, claude: null, antigravity: null }));
     }
+    const gen = ++generation;
     inflight = (async () => {
       try {
         const snapshot = await readSnapshot({ orcaSnapshotBypassCache: false });
+        if (gen !== generation) return { ...keys };
         return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled() }));
       } catch {
+        if (gen !== generation) return { ...keys };
         return apply({ codex: null, claude: null, antigravity: null });
       } finally {
         inflight = null;
@@ -116,9 +126,13 @@ function createOrcaActiveAccountsOwner({
 
   return {
     refresh,
+    applySnapshot,
     getKeys: () => ({ ...keys }),
     getResolved: () => resolved,
-    clear: () => apply({ codex: null, claude: null, antigravity: null })
+    clear: () => {
+      generation++;
+      return apply({ codex: null, claude: null, antigravity: null });
+    }
   };
 }
 

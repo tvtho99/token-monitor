@@ -688,6 +688,7 @@ function setAntigravityManagedAccountEnabled(...args) { return antigravityAccoun
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
 const { createOrcaActiveAccountsOwner } = require('./providers/orcaActiveAccounts');
+const { syncCodexSelectionToOrca } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
 function pushOrcaActiveAccounts(keys) {
   if (mainWindow && !mainWindow.isDestroyed()) {
@@ -1103,7 +1104,8 @@ function pushCodexActiveAccountToRenderer(account) {
 // locks keep each button tidy; this process-wide guard prevents two windows or
 // the tray from writing the live auth file at the same time.
 async function switchCodexSystemAccount(id) {
-  return codexAccountService().switchSystemAccount(id, async result => {
+  let orcaPartialWarning = '';
+  const switchResult = await codexAccountService().switchSystemAccount(id, async result => {
     if (result?.ok) {
       // Publish the optimistic selection from the shared lane so the App,
       // Edge Dock and tray agree immediately regardless of which one initiated
@@ -1114,6 +1116,17 @@ async function switchCodexSystemAccount(id) {
       pushCodexActiveAccountToRenderer(result.activeAccount);
       pushSettingsToRenderer();
       if (latestStats) refreshLimitStatsPresentation();
+      const orcaSync = await syncCodexSelectionToOrca(result.activeAccount, {
+        isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+        readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+        clearCache: clearOrcaSnapshotCache,
+        onSnapshot: snapshot => {
+          if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
+        }
+      });
+      if (orcaSync.status === 'partial') {
+        orcaPartialWarning = orcaSync.code || 'default';
+      }
       void refreshCodexManagedAccountLimits(id, 'system-account-switch')
         .then((refreshResult) => {
           if (!refreshResult?.ok) {
@@ -1126,6 +1139,10 @@ async function switchCodexSystemAccount(id) {
         });
     }
   });
+  if (switchResult?.ok && orcaPartialWarning) {
+    return { ...switchResult, partial: true, orcaWarning: orcaPartialWarning };
+  }
+  return switchResult;
 }
 
 // The Edge Dock uses the same shared switch lane as the App and tray. That lane
@@ -5919,6 +5936,13 @@ async function switchCodexAccountFromTray(accountId) {
         if (!result?.ok) {
           showTrayCodexSwitchError(result?.error);
           return;
+        }
+        if (result?.partial && result?.orcaWarning) {
+          const locale = trayMenuLocale();
+          const key = `limits.codex.orcaPartial.${result.orcaWarning}`;
+          const translated = translate(locale, key);
+          const body = translated && translated !== key ? translated : translate(locale, 'limits.codex.orcaPartial.default');
+          showTrayCodexSwitchError(body);
         }
       } catch (error) {
         showTrayCodexSwitchError(error?.message || error);

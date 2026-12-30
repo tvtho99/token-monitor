@@ -1,10 +1,10 @@
 'use strict';
 
-const { execFile, spawn } = require('node:child_process');
+const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { accountKey } = require('../../../shared/providers/antigravity/oauth');
-const { findOrcaCliBinary, clearOrcaSnapshotCache } = require('../../../shared/orcaAccounts');
+const { clearOrcaSnapshotCache, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORCA_ID_PREFIX = 'orca-';
@@ -14,8 +14,6 @@ const ORCA_ERRORS = new Set(['orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout
 const CONFIRMATION_LIFETIME_MS = 60_000;
 const MAX_REQUEST_BYTES = 64 * 1024;
 const MAX_REPLY_BYTES = 64 * 1024;
-const ORCA_SELECT_TIMEOUT_MS = 15_000;
-const ORCA_SELECT_MAX_BUFFER_BYTES = 1024 * 1024;
 
 function boundedText(value, limit) {
   return typeof value === 'string' && value.length <= limit && !value.includes('\0') ? value : '';
@@ -82,33 +80,7 @@ function failure(code) {
 }
 
 function selectOrcaAccountWithCli(uuid) {
-  if (!UUID.test(uuid)) return Promise.resolve({ ok: false, code: 'invalid', timedOut: false });
-  const cliPath = findOrcaCliBinary();
-  if (!cliPath) return Promise.resolve({ ok: false, code: 'orcaUnavailable', timedOut: false });
-  return new Promise(resolve => {
-    execFile(cliPath, ['account', 'select', '--agent', 'antigravity', '--account', uuid, '--json'], {
-      env: process.env,
-      encoding: 'utf8',
-      windowsHide: true,
-      timeout: ORCA_SELECT_TIMEOUT_MS,
-      killSignal: 'SIGKILL',
-      maxBuffer: ORCA_SELECT_MAX_BUFFER_BYTES
-    }, (error, stdout = '') => {
-      if (error?.killed || error?.signal === 'SIGKILL' || error?.code === 'ETIMEDOUT') {
-        resolve({ ok: false, code: 'orcaTimeout', timedOut: true });
-        return;
-      }
-      let parsed = null;
-      try { parsed = stdout ? JSON.parse(String(stdout).trim()) : null; } catch { /* handled below */ }
-      if (!error && parsed?.ok === true) {
-        resolve({ ok: true });
-        return;
-      }
-      const message = String(parsed?.error?.message || parsed?.error || error?.message || '');
-      const unavailable = error?.code === 'ENOENT' || /not running|runtime|unreachable|EPERM|ECONNREFUSED/i.test(message);
-      resolve({ ok: false, code: unavailable ? 'orcaUnavailable' : 'orcaSwitchFailed', timedOut: false });
-    });
-  });
+  return sharedSelectOrcaAccount({ agent: 'antigravity', account: uuid });
 }
 
 function createAgySwitcher({
