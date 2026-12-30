@@ -5096,6 +5096,15 @@ function localLiveCodexProvider() {
 }
 
 function codexActiveAccountFromStats() {
+  const orcaCodexKey = state.orcaActiveAccounts?.codex;
+  if (orcaCodexKey) {
+    return {
+      id: codexSwitchAccountForProvider({ provider: 'codex', accountKey: orcaCodexKey })?.id || '',
+      email: '',
+      accountKey: orcaCodexKey,
+      accountLabel: ''
+    };
+  }
   const provider = localLiveCodexProvider();
   if (!provider) return null;
   return {
@@ -19992,7 +20001,19 @@ function createLegacyAccountOwners() {
  Object.defineProperty(state, 'workbuddyLoginStatusKey', { configurable: true, get: () => owners.workbuddy.state.workbuddyLoginStatusKey, set: value => { owners.workbuddy.state.workbuddyLoginStatusKey = value; } });
  Object.defineProperty(state, 'workbuddyLoginUrl', { configurable: true, get: () => owners.workbuddy.state.workbuddyLoginUrl, set: value => { owners.workbuddy.state.workbuddyLoginUrl = value; } });
  Object.defineProperty(state, 'workbuddyAccountExpanded', { configurable: true, get: () => owners.workbuddy.state.workbuddyAccountExpanded, set: value => { owners.workbuddy.state.workbuddyAccountExpanded = value; } });
- owners.claude = window.TokenMonitorClaudeAccountOwner.create({ document, window, strictLocalProviderStatuses, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'claude').label, accountShellApi, initial: {}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('claude'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), t: (...args) => t(...args), setAccountPanelMessage: (...args) => setAccountPanelMessage(...args), renderExternalProviderStatus: (...args) => renderExternalProviderStatus(...args), commitAccountCredential: (...args) => commitAccountCredential(...args), refreshStats: (...args) => refreshStats(...args), apiKeyAccountStatusText: (...args) => apiKeyAccountStatusText(...args), limitProviderEnabled: (...args) => limitProviderEnabled(...args), currentLocale: (...args) => currentLocale(...args) });
+ owners.claude = window.TokenMonitorClaudeAccountOwner.create({ document, window, strictLocalProviderStatuses, getActiveAccountKey: () => state.orcaActiveAccounts?.claude || null, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'claude').label, accountShellApi, initial: {}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('claude'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), t: (...args) => t(...args), setAccountPanelMessage: (...args) => setAccountPanelMessage(...args), renderExternalProviderStatus: (...args) => renderExternalProviderStatus(...args), commitAccountCredential: (...args) => commitAccountCredential(...args), refreshStats: (...args) => refreshStats(...args), apiKeyAccountStatusText: (...args) => apiKeyAccountStatusText(...args), limitProviderEnabled: (...args) => limitProviderEnabled(...args), currentLocale: (...args) => currentLocale(...args) });
+ if (window.tokenMonitor.orca) {
+   const applyOrcaActiveKeys = keys => {
+     state.orcaActiveAccounts = keys && typeof keys === 'object' ? keys : null;
+     applyCodexActiveAccountFromStats();
+     renderLimits();
+     renderCodexAccounts();
+     owners.claude?.renderClaudeWebAccounts?.();
+     renderSettingsSummaries();
+   };
+   window.tokenMonitor.orca.onActiveAccounts(applyOrcaActiveKeys);
+   void window.tokenMonitor.orca.getActiveAccounts().then(applyOrcaActiveKeys).catch(() => {});
+ }
 
  owners.opencode = window.TokenMonitorOpencodeAccountOwner.create({ document, window, providerLabel: LIMIT_PROVIDERS.find(entry => entry.id === 'opencode').label, initial: {opencodeProfileCount: state.opencodeProfileCount}, getSettings: () => state.settings, getAccountContext: () => limitAccountContext('opencode'), preserveScroll: preserveSettingsPanelScroll, localProviderStatuses, applySettings: settings => applyPersistedSettings(settings, state.settingsPushRevision), setAccountGroupExpanded: (...args) => setAccountGroupExpanded(...args), isSettingsSurfaceVisible: (...args) => isSettingsSurfaceVisible(...args), renderAccountShellError: (...args) => renderAccountShellError(...args), accountProfileRequests, accountProfileStatuses, t: (...args) => t(...args), renderSettingsSummaries: (...args) => renderSettingsSummaries(...args), setAccountShellError: (...args) => setAccountShellError(...args), accountShellApi, encodeURIComponent: (...args) => encodeURIComponent(...args), accountProfileSaves });
  Object.defineProperty(state, 'opencodeProfileCount', { configurable: true, get: () => owners.opencode.state.opencodeProfileCount, set: value => { owners.opencode.state.opencodeProfileCount = value; } });

@@ -703,9 +703,11 @@
   }
 
   function isCodexLiveAccount(provider) {
+    const sourceDetail = String(provider?.sourceDetail || '').trim().toLowerCase();
     return String(provider?.provider || '').trim().toLowerCase() === 'codex'
       && String(provider?.status || '').trim() === 'ok'
-      && String(provider?.sourceDetail || '').trim().toLowerCase() !== 'managed';
+      && sourceDetail !== 'managed'
+      && sourceDetail !== 'orca';
   }
 
   function localDeviceLimitsProviders(stats, localDeviceId = '') {

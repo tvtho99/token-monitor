@@ -607,12 +607,16 @@
       const managed = managedAccounts.find((entry) => (
         entry?.enabled !== false && accountIdentity?.codexAccountMatchesProvider?.(entry, account.record)
       )) || null;
-      const active = id === 'codex' && options.activeCodexAccountId
-        ? managed?.id === options.activeCodexAccountId
-        : Boolean(live && (
-          (live.accountKey && live.accountKey === account.record.accountKey)
-          || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
-        ));
+      const active = id === 'codex' && options.activeCodexAccountKey
+        ? account.record.accountKey === options.activeCodexAccountKey
+        : id === 'claude' && options.activeClaudeAccountKey
+          ? account.record.accountKey === options.activeClaudeAccountKey
+          : id === 'codex' && options.activeCodexAccountId
+            ? managed?.id === options.activeCodexAccountId
+            : Boolean(live && (
+              (live.accountKey && live.accountKey === account.record.accountKey)
+              || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
+            ));
       const switchable = (grouped ? !active : true)
         ? managed
         : null;
@@ -660,7 +664,7 @@
         tightestRetained = account;
       }
     }
-    const activeHeadline = id === 'codex' && options.accountMode !== 'lowest'
+    const activeHeadline = (id === 'codex' || id === 'claude') && options.accountMode !== 'lowest'
       ? projected.find((account) => account.summary.active
         && (account.summary.headlineRemaining !== null || account.summary.headlineIsMoney)) || null
       : null;
@@ -1001,6 +1005,8 @@
           syncActive: options.syncActive,
           codexManagedAccounts: options.codexManagedAccounts,
           activeCodexAccountId: options.activeCodexAccountId,
+          activeCodexAccountKey: options.activeCodexAccountKey,
+          activeClaudeAccountKey: options.activeClaudeAccountKey,
           activeAgyAccount: options.activeAgyAccount,
           codexResetForecast: options.codexResetForecast
         }));

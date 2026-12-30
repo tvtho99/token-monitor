@@ -162,6 +162,10 @@ test('live Codex provider selection uses local raw limits with a legacy aggregat
 
   assert.equal(isCodexLiveAccount(localLive), true);
   assert.equal(isCodexLiveAccount(managed), false);
+  assert.equal(isCodexLiveAccount({ provider: 'codex', status: 'ok', sourceDetail: 'orca' }), false);
+  assert.equal(localLiveCodexProvider({
+    devices: [{ deviceId: 'this-device', limits: { providers: [{ provider: 'codex', status: 'ok', sourceDetail: 'orca', accountEmail: 'orca@example.test' }, localLive] } }]
+  }, 'this-device'), localLive);
   assert.equal(localLiveCodexProvider(stats, 'this-device'), localLive);
   assert.equal(localLiveCodexProvider(stats, 'missing-device'), null);
   assert.equal(localLiveCodexProvider({ limits: stats.limits }, 'this-device'), remoteLive);

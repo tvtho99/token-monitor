@@ -687,7 +687,22 @@ function removeAntigravityManagedAccount(...args) { return antigravityAccountSer
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
+const { createOrcaActiveAccountsOwner } = require('./providers/orcaActiveAccounts');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
+function pushOrcaActiveAccounts(keys) {
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send('orca:activeAccounts', keys);
+  }
+}
+const orcaActiveAccountsOwner = createOrcaActiveAccountsOwner({
+  isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
+  readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+  onChange: keys => {
+    pushOrcaActiveAccounts(keys);
+    setImmediate(repaintDockSurfaces);
+  }
+});
+let orcaActivePollTimer = null;
 let activeAgyAccount = null;
 let agyDockPollTimer = null;
 const runAgySwitcher = createAgySwitcher({
@@ -5359,6 +5374,8 @@ function createDockProjection(visibleStats) {
     limitProviderHiddenItems: settings?.limitProviderHiddenItems,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
+    activeCodexAccountKey: (typeof orcaActiveAccountsOwner !== 'undefined' && orcaActiveAccountsOwner.getKeys().codex) || undefined,
+    activeClaudeAccountKey: (typeof orcaActiveAccountsOwner !== 'undefined' && orcaActiveAccountsOwner.getKeys().claude) || undefined,
     activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
@@ -5384,7 +5401,26 @@ function updateEdgeDockCells(visibleStats, options) {
   dockSessionExpiry.schedule(projectedAt, { dock: dockCells, notch });
 }
 
+function syncOrcaActivePolling(cells) {
+  if (typeof orcaActiveAccountsOwner === 'undefined') return;
+  const hasVisibleWindow = typeof mainWindow !== 'undefined' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  const needsOrca = settings?.orcaAccountSyncEnabled !== false && Boolean(
+    cells?.some(cell => cell.kind === 'provider' && ['codex', 'claude', 'antigravity'].includes(cell.provider))
+    || hasVisibleWindow
+  );
+  if (!needsOrca) {
+    clearInterval(orcaActivePollTimer);
+    orcaActivePollTimer = null;
+    if (settings?.orcaAccountSyncEnabled === false) orcaActiveAccountsOwner.clear();
+    return;
+  }
+  if (orcaActivePollTimer) return;
+  orcaActivePollTimer = setInterval(() => { void orcaActiveAccountsOwner.refresh(); }, 15_000).unref();
+  void orcaActiveAccountsOwner.refresh();
+}
+
 function syncAgyDockPolling(cells) {
+  if (typeof syncOrcaActivePolling === 'function') syncOrcaActivePolling(cells);
   if (process.platform !== 'win32') return;
   if (!cells?.some(cell => cell.kind === 'provider' && cell.provider === 'antigravity')) {
     clearInterval(agyDockPollTimer);
@@ -5822,10 +5858,14 @@ function enabledTrayCodexAccounts() {
 function syncCodexPresentationActiveAccount() {
   const accounts = enabledTrayCodexAccounts();
   const localDeviceId = settings?.deviceId || '';
+  const orcaCodexKey = typeof orcaActiveAccountsOwner !== 'undefined' ? orcaActiveAccountsOwner.getKeys().codex : null;
+  const orcaMatchedId = orcaCodexKey
+    ? codexAccountIdForProvider(accounts, { provider: 'codex', accountKey: orcaCodexKey })
+    : '';
   const liveProvider = localLiveCodexProvider(latestStats, localDeviceId);
   const selection = reconcileCodexAccountSelection({
-    detectedAccountId: codexAccountIdForProvider(accounts, liveProvider),
-    detectedAt: liveProvider?.updatedAt,
+    detectedAccountId: orcaMatchedId || codexAccountIdForProvider(accounts, liveProvider),
+    detectedAt: orcaMatchedId ? undefined : liveProvider?.updatedAt,
     pendingAccountId: codexPresentationPendingAccountId,
     pendingSince: codexPresentationPendingSince
   });
@@ -8718,6 +8758,10 @@ app.whenReady().then(() => {
       return result;
     });
   }
+  ipcMain.handle('orca:getActiveAccounts', () => {
+    void orcaActiveAccountsOwner.refresh();
+    return orcaActiveAccountsOwner.getKeys();
+  });
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());
   ipcMain.handle('workbuddy:addAccount', (event, realm) => workbuddyAccountOperation((service) => service.addAccount(realm, {
