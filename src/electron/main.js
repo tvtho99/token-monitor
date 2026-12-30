@@ -690,16 +690,28 @@ const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('.
 const { createOrcaActiveAccountsOwner } = require('./providers/orcaActiveAccounts');
 const { syncCodexSelectionToOrca } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
-function pushOrcaActiveAccounts(keys) {
+function matchedOrcaActiveKeysForLocal(stats = latestStats) {
+  if (typeof orcaActiveAccountsOwner === 'undefined') return { codex: null, claude: null, antigravity: null };
+  const localDeviceId = settings?.deviceId || '';
+  const device = Array.isArray(stats?.devices)
+    ? stats.devices.find(entry => entry?.deviceId === localDeviceId) || (stats.devices.length === 1 ? stats.devices[0] : null)
+    : null;
+  const localProviders = Array.isArray(device?.limits?.providers)
+    ? device.limits.providers
+    : (Array.isArray(stats?.limits?.providers) ? stats.limits.providers : []);
+  return orcaActiveAccountsOwner.getMatchedKeys(localProviders);
+}
+
+function pushOrcaActiveAccounts() {
   if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('orca:activeAccounts', keys);
+    mainWindow.webContents.send('orca:activeAccounts', matchedOrcaActiveKeysForLocal());
   }
 }
 const orcaActiveAccountsOwner = createOrcaActiveAccountsOwner({
   isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
   readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
-  onChange: keys => {
-    pushOrcaActiveAccounts(keys);
+  onChange: () => {
+    pushOrcaActiveAccounts();
     setImmediate(repaintDockSurfaces);
   }
 });
@@ -4918,10 +4930,27 @@ function notchDataFor(visibleStats, cells, buildCells) {
   }
   const codexManagedAccounts = codexAccountsForRenderer();
   const activeCodexAccountId = codexPresentationPendingAccountId || codexPresentationActiveAccountId;
+  const matchedOrcaKeys = matchedOrcaActiveKeysForLocal(visibleStats);
+  const notchCodexKey = (codexPresentationPendingAccountId
+    ? codexManagedAccounts.find((account) => account.id === codexPresentationPendingAccountId)?.accountKey
+    : null)
+    || matchedOrcaKeys.codex
+    || codexManagedAccounts.find((account) => account.id === activeCodexAccountId)?.accountKey;
   return buildNotchData(visibleStats, cells, settings, {
     ...compactTokenDisplayOptions(), currency: normalizeCurrency(settings.currency), liveTokenRates, buildCells,
-    activeAccountKeys: { codex: codexManagedAccounts.find((account) => account.id === activeCodexAccountId)?.accountKey },
-    cellOptions: { codexManagedAccounts, activeCodexAccountId, localDeviceId: settings.deviceId, syncActive: syncProvenanceActive() }
+    activeAccountKeys: {
+      ...(notchCodexKey ? { codex: notchCodexKey } : {}),
+      ...(matchedOrcaKeys.claude ? { claude: matchedOrcaKeys.claude } : {})
+    },
+    cellOptions: {
+      codexManagedAccounts,
+      activeCodexAccountId,
+      codexSwitchPending: Boolean(codexPresentationPendingAccountId),
+      activeCodexAccountKey: matchedOrcaKeys.codex || undefined,
+      activeClaudeAccountKey: matchedOrcaKeys.claude || undefined,
+      localDeviceId: settings.deviceId,
+      syncActive: syncProvenanceActive()
+    }
   });
 }
 
@@ -5391,8 +5420,9 @@ function createDockProjection(visibleStats) {
     limitProviderHiddenItems: settings?.limitProviderHiddenItems,
     codexManagedAccounts: codexAccountsForRenderer(),
     activeCodexAccountId: codexPresentationPendingAccountId || codexPresentationActiveAccountId,
-    activeCodexAccountKey: (typeof orcaActiveAccountsOwner !== 'undefined' && orcaActiveAccountsOwner.getKeys().codex) || undefined,
-    activeClaudeAccountKey: (typeof orcaActiveAccountsOwner !== 'undefined' && orcaActiveAccountsOwner.getKeys().claude) || undefined,
+    codexSwitchPending: Boolean(codexPresentationPendingAccountId),
+    activeCodexAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).codex) || undefined,
+    activeClaudeAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).claude) || undefined,
     activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
@@ -5421,9 +5451,13 @@ function updateEdgeDockCells(visibleStats, options) {
 function syncOrcaActivePolling(cells) {
   if (typeof orcaActiveAccountsOwner === 'undefined') return;
   const hasVisibleWindow = typeof mainWindow !== 'undefined' && mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible();
+  const notchRunning = typeof notchController !== 'undefined' && notchController?.isRunning?.();
+  const trayNeedsActive = settings?.trayContent === 'custom' && typeof trayLayoutApi !== 'undefined' && trayLayoutApi.usesLimits?.(settings?.trayCustomLayout);
   const needsOrca = settings?.orcaAccountSyncEnabled !== false && Boolean(
     cells?.some(cell => cell.kind === 'provider' && ['codex', 'claude', 'antigravity'].includes(cell.provider))
     || hasVisibleWindow
+    || notchRunning
+    || trayNeedsActive
   );
   if (!needsOrca) {
     clearInterval(orcaActivePollTimer);
@@ -5875,7 +5909,7 @@ function enabledTrayCodexAccounts() {
 function syncCodexPresentationActiveAccount() {
   const accounts = enabledTrayCodexAccounts();
   const localDeviceId = settings?.deviceId || '';
-  const orcaCodexKey = typeof orcaActiveAccountsOwner !== 'undefined' ? orcaActiveAccountsOwner.getKeys().codex : null;
+  const orcaCodexKey = typeof matchedOrcaActiveKeysForLocal === 'function' ? matchedOrcaActiveKeysForLocal().codex : null;
   const orcaMatchedId = orcaCodexKey
     ? codexAccountIdForProvider(accounts, { provider: 'codex', accountKey: orcaCodexKey })
     : '';
@@ -8784,7 +8818,7 @@ app.whenReady().then(() => {
   }
   ipcMain.handle('orca:getActiveAccounts', () => {
     void orcaActiveAccountsOwner.refresh();
-    return orcaActiveAccountsOwner.getKeys();
+    return matchedOrcaActiveKeysForLocal();
   });
   ipcMain.handle('antigravity:accounts', () => antigravityAccountsForRenderer());
   ipcMain.handle('workbuddy:accounts', () => workbuddyAccountsForRenderer());

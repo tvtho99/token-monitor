@@ -848,7 +848,7 @@
     const requestedKey = clean(options.activeAccountKeys?.[id]);
     if (requestedKey) return clean(provider.accountKey) === requestedKey;
     if (id !== 'codex') return true;
-    return !['managed'].includes(clean(provider.sourceDetail).toLowerCase());
+    return !['managed', 'orca'].includes(clean(provider.sourceDetail).toLowerCase());
   }
 
   function selectSource(stats, source, options = {}) {

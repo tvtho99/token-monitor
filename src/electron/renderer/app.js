@@ -5098,12 +5098,16 @@ function localLiveCodexProvider() {
 function codexActiveAccountFromStats() {
   const orcaCodexKey = state.orcaActiveAccounts?.codex;
   if (orcaCodexKey) {
-    return {
-      id: codexSwitchAccountForProvider({ provider: 'codex', accountKey: orcaCodexKey })?.id || '',
-      email: '',
-      accountKey: orcaCodexKey,
-      accountLabel: ''
-    };
+    const localRows = accountIdentityApi.localDeviceLimitsProviders(state.stats, state.settings?.deviceId || '') || [];
+    const matched = localRows.some(row => row?.provider === 'codex' && row.accountKey === orcaCodexKey);
+    if (matched) {
+      return {
+        id: codexSwitchAccountForProvider({ provider: 'codex', accountKey: orcaCodexKey })?.id || '',
+        email: '',
+        accountKey: orcaCodexKey,
+        accountLabel: ''
+      };
+    }
   }
   const provider = localLiveCodexProvider();
   if (!provider) return null;
@@ -18485,11 +18489,19 @@ function renderCustomTrayLayout(stats, layout, height = 44, colors = {}, options
   const activeCodexKey = [selectedCodexKey, detectedCodexKey].find((accountKey) => (
     accountKey && codexProviders.some((provider) => provider.accountKey === accountKey)
   )) || '';
+  const claudeProviders = (stats?.limits?.providers || []).filter((provider) => provider?.provider === 'claude');
+  const orcaClaudeKey = String(state.orcaActiveAccounts?.claude || '').trim();
+  const activeClaudeKey = orcaClaudeKey && claudeProviders.some((provider) => provider.accountKey === orcaClaudeKey)
+    ? orcaClaudeKey
+    : '';
   const resolved = trayLayoutApi.resolveTrayLayout(layout, stats, {
     currency: currentCurrency(),
     ...compactTokenDisplayOptions(),
     nowMs: Date.now(),
-    activeAccountKeys: activeCodexKey ? { codex: activeCodexKey } : {},
+    activeAccountKeys: {
+      ...(activeCodexKey ? { codex: activeCodexKey } : {}),
+      ...(activeClaudeKey ? { claude: activeClaudeKey } : {})
+    },
     availableProviderIds: Object.keys(trayProviderImages),
     liveTokenRates: options.liveTokenRates || displayLiveTokenRateSamples(),
     liveTokenRateFormatter: options.liveTokenRateFormatter || ((value) => formatLiveTokenRate(value)),

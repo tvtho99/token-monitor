@@ -144,3 +144,97 @@ test('owner respects sync disabled without calling Orca CLI', async () => {
   assert.deepEqual(await owner.refresh(), { codex: null, claude: null, antigravity: null });
   assert.equal(calls, 0);
 });
+
+test('end-to-end Claude identity reads oauthAccount.accountUuid only when org agrees and falls back to unique email', () => {
+  const { claudeFallbackIdentityFromOauth } = require('../../src/shared/providers/claude/limits');
+  const { resolveMatchedActiveKeys } = require('../../src/electron/providers/orcaActiveAccounts');
+  const prodKeyWithUuid = claudeFallbackIdentityFromOauth(
+    { accountUuid: 'acc-uuid-999', organizationUuid: 'org-222' },
+    { email: 'dev@example.test', organizationUuid: 'org-222' }
+  ).accountKey;
+
+  const matchedHome = resolveOrcaActiveAccounts(makeSnapshot({ claudeActiveId: 'cl-2' }), {
+    enabled: true,
+    readFileSync: () => JSON.stringify({
+      oauthAccount: { accountUuid: 'acc-uuid-999', organizationUuid: 'org-222' }
+    })
+  });
+  assert.equal(matchedHome.claude.accountKey, prodKeyWithUuid);
+  assert.equal(matchedHome.claude.hasAccountUuid, true);
+
+  // Mismatched org in .claude.json ignores accountUuid.
+  const wrongOrg = resolveOrcaActiveAccounts(makeSnapshot({ claudeActiveId: 'cl-2' }), {
+    enabled: true,
+    readFileSync: () => JSON.stringify({
+      oauthAccount: { accountUuid: 'acc-uuid-999', organizationUuid: 'org-other' }
+    })
+  });
+  assert.equal(wrongOrg.claude.hasAccountUuid, false);
+
+  // Unique-email fallback matches single local Claude row; ambiguous email stays unmatched.
+  assert.deepEqual(
+    resolveMatchedActiveKeys(wrongOrg, [
+      { provider: 'claude', accountKey: prodKeyWithUuid, accountEmail: 'dev@example.test' }
+    ]).claude,
+    prodKeyWithUuid
+  );
+  assert.equal(
+    resolveMatchedActiveKeys(wrongOrg, [
+      { provider: 'claude', accountKey: 'k1', accountEmail: 'dev@example.test' },
+      { provider: 'claude', accountKey: 'k2', accountEmail: 'dev@example.test' }
+    ]).claude,
+    null
+  );
+});
+
+test('trayLayout excludes unselected orca Codex rows from active detection', () => {
+  const { selectSource } = require('../../src/shared/trayLayout');
+  const stats = {
+    periods: { today: { totalTokens: 0, costUsd: 0, sessions: [], devices: [] } },
+    limits: {
+      providers: [
+        { provider: 'codex', accountKey: 'orca-unselected', status: 'ok', sourceDetail: 'orca', windows: [{ kind: 'session', usedPercent: 95, windowMinutes: 300 }] },
+        { provider: 'codex', accountKey: 'system-live', status: 'ok', sourceDetail: 'app', windows: [{ kind: 'session', usedPercent: 25, windowMinutes: 300 }] }
+      ]
+    }
+  };
+  assert.equal(selectSource(stats, {
+    provider: 'codex',
+    accountMode: 'active',
+    window: 'primary'
+  }, { activeAccountKeys: {} }).providerRecord.accountKey, 'system-live');
+});
+
+test('Edge Dock pending switch wins over Orca key and remote rows stay inactive', () => {
+  const { buildEdgeDockCells } = require('../../src/electron/renderer/edgeDock/presentation');
+  const localProviders = [
+    { provider: 'codex', accountKey: 'cx-1', status: 'ok', sourceDetail: 'managed', windows: [{ kind: 'session', usedPercent: 10, windowMinutes: 300 }] },
+    { provider: 'codex', accountKey: 'cx-2', status: 'ok', sourceDetail: 'orca', windows: [{ kind: 'session', usedPercent: 50, windowMinutes: 300 }] }
+  ];
+  const stats = {
+    updatedAt: new Date().toISOString(),
+    periods: { today: { totalTokens: 0, costUsd: 0, sessions: [], devices: [] } },
+    devices: [
+      { deviceId: 'local', limits: { providers: localProviders } },
+      {
+        deviceId: 'remote',
+        limits: {
+          providers: [
+            { provider: 'codex', accountKey: 'cx-2', status: 'ok', sourceDetail: 'app', windows: [{ kind: 'session', usedPercent: 80, windowMinutes: 300 }] }
+          ]
+        }
+      }
+    ],
+    limits: { providers: localProviders }
+  };
+  const [cell] = buildEdgeDockCells(stats, {
+    limitsEnabled: true,
+    items: [{ type: 'limit', provider: 'codex' }],
+    localDeviceId: 'local',
+    codexManagedAccounts: [{ id: 'm1', accountKey: 'cx-1', enabled: true }],
+    activeCodexAccountId: 'm1',
+    codexSwitchPending: true,
+    activeCodexAccountKey: 'cx-2'
+  });
+  assert.equal(cell.accounts.find(a => a.active)?.accountKey, 'cx-1');
+});

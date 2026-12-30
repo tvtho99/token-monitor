@@ -1,9 +1,11 @@
 'use strict';
 
-const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 const { codexAccountKey } = require('../../shared/providers/codex/auth');
+const { claudeFallbackIdentityFromOauth } = require('../../shared/providers/claude/limits');
 const { accountKey: antigravityAccountKey } = require('../../shared/providers/antigravity/oauth');
-const { readOrcaAccountSnapshot } = require('../../shared/orcaAccounts');
+const { isOrcaInstalled, readOrcaAccountSnapshot } = require('../../shared/orcaAccounts');
 
 const EMPTY_KEYS = Object.freeze({ codex: null, claude: null, antigravity: null });
 
@@ -11,12 +13,20 @@ function normalizedEmail(value) {
   return typeof value === 'string' && !value.includes('\0') ? value.trim().toLowerCase() : '';
 }
 
-function hashClaudeAccountKey(organizationUuid, email) {
-  const stable = organizationUuid ? `organization:${organizationUuid}` : email;
-  if (!stable) return '';
-  const hash = crypto.createHash('sha256');
-  hash.update('claude-account').update('\0').update(stable).update('\0');
-  return `sha256:${hash.digest('hex')}`;
+function readClaudeAccountUuidFromHome(homePath, expectedOrgUuid, readFileSync = fs.readFileSync) {
+  if (!homePath || typeof homePath !== 'string' || !expectedOrgUuid) return '';
+  try {
+    const filePath = path.join(homePath, '.claude.json');
+    const raw = JSON.parse(readFileSync(filePath, 'utf8'));
+    const oauth = raw?.oauthAccount;
+    if (!oauth || typeof oauth !== 'object') return '';
+    const fileOrg = String(oauth.organizationUuid || '').trim();
+    const fileAccountUuid = String(oauth.accountUuid || '').trim();
+    if (!fileAccountUuid || !fileOrg || fileOrg !== expectedOrgUuid) return '';
+    return fileAccountUuid;
+  } catch {
+    return '';
+  }
 }
 
 function hostSelectedAccount(section) {
@@ -30,7 +40,7 @@ function hostSelectedAccount(section) {
   return section.accounts.find(entry => entry && typeof entry === 'object' && String(entry.id || '').trim() === selectedId) || null;
 }
 
-function resolveOrcaActiveAccounts(snapshot, { enabled = true } = {}) {
+function resolveOrcaActiveAccounts(snapshot, { enabled = true, readFileSync = fs.readFileSync } = {}) {
   if (!enabled || !snapshot || typeof snapshot !== 'object') {
     return { codex: null, claude: null, antigravity: null };
   }
@@ -50,9 +60,19 @@ function resolveOrcaActiveAccounts(snapshot, { enabled = true } = {}) {
   if (claudeAccount) {
     const email = normalizedEmail(claudeAccount.email);
     const organizationUuid = String(claudeAccount.organizationUuid || '').trim();
-    const key = hashClaudeAccountKey(organizationUuid, email);
-    if (key) {
-      claude = { provider: 'claude', accountKey: key, accountEmail: email, organizationUuid };
+    const accountUuid = readClaudeAccountUuidFromHome(claudeAccount.home, organizationUuid, readFileSync);
+    const identity = claudeFallbackIdentityFromOauth(
+      { accountUuid, organizationUuid },
+      { email, organizationUuid, organizationName: String(claudeAccount.organizationName || '').trim() }
+    );
+    if (identity?.accountKey) {
+      claude = {
+        provider: 'claude',
+        accountKey: identity.accountKey,
+        accountEmail: email,
+        organizationUuid,
+        hasAccountUuid: Boolean(accountUuid)
+      };
     }
   }
 
@@ -68,6 +88,36 @@ function resolveOrcaActiveAccounts(snapshot, { enabled = true } = {}) {
   return { codex, claude, antigravity };
 }
 
+function resolveMatchedActiveKeys(resolved, localProviders = []) {
+  const rows = Array.isArray(localProviders) ? localProviders : [];
+
+  let codex = null;
+  if (resolved?.codex?.accountKey) {
+    const match = rows.find(row => row?.provider === 'codex' && row.accountKey === resolved.codex.accountKey);
+    if (match) codex = match.accountKey;
+  }
+
+  let claude = null;
+  if (resolved?.claude?.accountKey) {
+    const claudeRows = rows.filter(row => row?.provider === 'claude' && row.accountKey);
+    const exact = claudeRows.find(row => row.accountKey === resolved.claude.accountKey);
+    if (exact) {
+      claude = exact.accountKey;
+    } else if (!resolved.claude.hasAccountUuid && resolved.claude.accountEmail) {
+      const byEmail = claudeRows.filter(row => normalizedEmail(row.accountEmail) === resolved.claude.accountEmail);
+      if (byEmail.length === 1) claude = byEmail[0].accountKey;
+    }
+  }
+
+  let antigravity = null;
+  if (resolved?.antigravity?.accountKey) {
+    const match = rows.find(row => row?.provider === 'antigravity' && row.accountKey === resolved.antigravity.accountKey);
+    if (match) antigravity = match.accountKey;
+  }
+
+  return { codex, claude, antigravity };
+}
+
 function keysFromResolved(resolved) {
   return {
     codex: resolved.codex?.accountKey || null,
@@ -78,7 +128,9 @@ function keysFromResolved(resolved) {
 
 function createOrcaActiveAccountsOwner({
   isEnabled = () => true,
+  isInstalled = isOrcaInstalled,
   readSnapshot = opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
+  readFileSync = fs.readFileSync,
   onChange = () => {}
 } = {}) {
   let keys = { ...EMPTY_KEYS };
@@ -99,12 +151,12 @@ function createOrcaActiveAccountsOwner({
 
   function applySnapshot(snapshot) {
     generation++;
-    return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled() }));
+    return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled(), readFileSync }));
   }
 
   function refresh() {
     if (inflight) return inflight;
-    if (!isEnabled()) {
+    if (!isEnabled() || !isInstalled()) {
       generation++;
       return Promise.resolve(apply({ codex: null, claude: null, antigravity: null }));
     }
@@ -113,7 +165,7 @@ function createOrcaActiveAccountsOwner({
       try {
         const snapshot = await readSnapshot({ orcaSnapshotBypassCache: false });
         if (gen !== generation) return { ...keys };
-        return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled() }));
+        return apply(resolveOrcaActiveAccounts(snapshot, { enabled: isEnabled(), readFileSync }));
       } catch {
         if (gen !== generation) return { ...keys };
         return apply({ codex: null, claude: null, antigravity: null });
@@ -128,6 +180,7 @@ function createOrcaActiveAccountsOwner({
     refresh,
     applySnapshot,
     getKeys: () => ({ ...keys }),
+    getMatchedKeys: localProviders => resolveMatchedActiveKeys(resolved, localProviders),
     getResolved: () => resolved,
     clear: () => {
       generation++;
@@ -137,6 +190,8 @@ function createOrcaActiveAccountsOwner({
 }
 
 module.exports = {
+  readClaudeAccountUuidFromHome,
   resolveOrcaActiveAccounts,
+  resolveMatchedActiveKeys,
   createOrcaActiveAccountsOwner
 };

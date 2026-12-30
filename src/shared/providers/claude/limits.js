@@ -2628,6 +2628,8 @@ async function touchClaudeAuthPath(deps = {}) {
 }
 
 module.exports = {
+  claudeFallbackIdentityFromOauth,
+  claudeStableIdentity,
   claudeWebAccountMetadata,
   normalizeClaudeManagedAccounts,
   fetchClaudeAccountsLimits,
