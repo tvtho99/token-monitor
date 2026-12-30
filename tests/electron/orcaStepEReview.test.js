@@ -157,3 +157,35 @@ test('switchOrcaOnlyCodexAccount returns code without hard-coded English error a
     assert.doesNotMatch(text, /login switched/i);
   }
 });
+
+test('tray labels for Orca-only Codex accounts never reveal a masked email', () => {
+  const { sortCodexAccountsForDisplay } = require('../../src/electron/tray');
+  const { codexAccountDisplayLabel } = require('../../src/electron/renderer/accountIdentity');
+  const source = fs.readFileSync(path.join(__dirname, '../../src/electron/main.js'), 'utf8');
+  const start = source.indexOf('function enabledTrayCodexAccounts()');
+  const body = source.slice(start, source.indexOf('\nfunction ', start + 1));
+  const row = (accountEmail, accountKey, accountName) => ({
+    provider: 'codex', sourceDetail: 'orca', accountEmail, accountKey, accountName, accountLabel: 'Plus'
+  });
+  const labelsFor = providers => {
+    const accounts = vm.runInNewContext(`${body}; enabledTrayCodexAccounts()`, {
+      codexAccountsForRenderer: () => [],
+      findOrcaCliBinary: () => 'orca',
+      settings: { deviceId: 'here' },
+      latestStats: { devices: [{ deviceId: 'here', limits: { providers } }] },
+      sortCodexAccountsForDisplay
+    });
+    return accounts.map(account => codexAccountDisplayLabel(account, accounts, { maskEmail: true }));
+  };
+
+  // Both addresses mask to a***e@example.test, so the labels need a suffix.
+  const labels = labelsFor([row('alice@example.test', 'k1'), row('aline@example.test', 'k2')]);
+  assert.equal(new Set(labels).size, 2);
+  assert.doesNotMatch(labels.join('\n'), /alice|aline/);
+
+  // Workspace names, not plan names, tell the accounts apart when known.
+  assert.deepEqual(
+    labelsFor([row('alice@example.test', 'k1', 'Team A'), row('aline@example.test', 'k2', 'Team B')]),
+    ['a***e@example.test · Team A', 'a***e@example.test · Team B']
+  );
+});
