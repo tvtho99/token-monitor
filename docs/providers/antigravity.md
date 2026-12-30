@@ -156,11 +156,11 @@ A generic `403 PERMISSION_DENIED` may mean that one quota endpoint is unavailabl
 
 ### Windows account switching in the fork
 
-The Windows x64 fork switches the native session used by the agy CLI and Antigravity Desktop 2.0 through Orca. Token Monitor lists Antigravity accounts returned by `orca account list --json` and switches them with `orca account select --agent antigravity --account <uuid> --json` from both Edge Dock and **Settings → AI Tool Limits → Antigravity → AGY sessions**. No saved session or Google OAuth link is required for switching; linked Google OAuth accounts remain independent for quota reading. When Orca is unavailable, Token Monitor shows no active marker and disables switching.
+The Windows x64 fork switches the native session used by the agy CLI and Antigravity Desktop 2.0 through Orca. Token Monitor lists Antigravity accounts returned by `orca account list --json` and switches them directly with `orca account select --agent antigravity --account <uuid> --json` from both Edge Dock and **Settings → AI Tool Limits → Antigravity → AGY sessions**. No saved session or Google OAuth link is required for switching; linked Google OAuth accounts remain independent for quota reading.
 
-Before calling Orca to switch, the native Windows helper runs `stopBlockers` to scan running `agy` and `Antigravity` processes. If any are running, review the process list in the confirmation window and choose **End processes and switch** to close only the confirmed processes before switching, or **Cancel** to leave them running. Restart the native client after switching. The helper does not access Windows Credential Manager or any local session store.
+Token Monitor does not scan or close running `agy` or `Antigravity` processes. Orca handles running sessions according to its own `antigravityAccountSwitchRunningSessions` setting. Existing sessions keep their account until restarted, and if an older process later changes the login back, the active marker simply follows Orca on the next poll without error or automatic re-switch. When Orca's CLI is not installed, the Antigravity switcher panel stays hidden; when installed but stopped, it displays a message with **Refresh**.
 
-MinGW-w64 x64 with GCC and objdump is required on the Windows build machine. Run **npm run build:windows-agy** before **npm start** for local development. The Windows packaging hook builds and bundles the helper. Run the native checks with `pwsh -NoProfile -File src/windows-agy/tests/run.ps1` and the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`.
+Run the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`.
 
 
 ### Quota mapping

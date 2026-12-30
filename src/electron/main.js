@@ -686,7 +686,7 @@ function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccou
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
-const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
+const { createAgySwitcher } = require('./providers/antigravity/agySwitcher');
 const { createOrcaActiveAccountsOwner, createMatchedOrcaKeysPublisher } = require('./providers/orcaActiveAccounts');
 const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache, findOrcaCliBinary } = require('../shared/orcaAccounts');
@@ -766,20 +766,6 @@ const runAgySwitcher = createAgySwitcher({
     const service = antigravityAccountService();
     return service.antigravityAccountsForRenderer()
       .filter(account => service.readAntigravityCredential(account.id)?.refreshToken);
-  },
-  async confirmDockSwitch(event, blockers) {
-    const parent = BrowserWindow.fromWebContents(event.sender);
-    if (!parent || parent.isDestroyed()) return false;
-    const locale = trayMenuLocale();
-    const options = dockSwitchPrompt((key, values) => translate(locale, key, values), blockers);
-    const { response } = await dialog.showMessageBox(parent, options);
-    return response === 1;
-  },
-  runHelper(request) {
-    const helperDirectory = app.isPackaged
-      ? path.join(process.resourcesPath, 'windows-agy')
-      : path.join(__dirname, '..', '..', 'build', 'windows-agy');
-    return runAgySwitcherHelper(path.join(helperDirectory, 'TokenMonitor.AgySwitcher.exe'), request);
   }
 });
 

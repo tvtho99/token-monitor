@@ -4189,7 +4189,6 @@ test('AGY dock status waits until async bubblePainted makes the card visible, in
     platform: 'win32',
     allowSender: (event, surface, visibleOnly) => surface === 'dock' && fixture.controller.allowsAgySwitcher(event, visibleOnly),
     oauthAccounts: () => [{ accountKey: 'key-a', accountEmail: 'alpha@example.test' }],
-    runHelper: async () => ({ ok: true, blockers: [] }),
     readOrcaAccounts: async () => ({
       accounts: [{ id: '11111111-1111-4111-8111-111111111111', email: 'alpha@example.test' }],
       activeAccountId: '11111111-1111-4111-8111-111111111111',

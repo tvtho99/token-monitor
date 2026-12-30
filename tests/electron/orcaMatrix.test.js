@@ -57,8 +57,7 @@ test('Orca matrix: not installed, stopped, running, sync disabled, and running -
     readOrcaAccounts: async () => {
       cliCalls++;
       return running ? snapshot().antigravity : null;
-    },
-    runHelper: async () => ({ ok: true, blockers: [] })
+    }
   });
 
   // Not installed: zero CLI calls, orcaNotInstalled for AGY, null for Codex/Claude/AGY active keys.

@@ -1542,7 +1542,6 @@ span.settings-note.settings-item-desc {
 .agy-session-name { font-size: 0.6875rem; }
 .agy-session-row :is(strong, p),
 .agy-switcher-panel > p { overflow-wrap: anywhere; }
-.agy-switcher-dialog { overscroll-behavior: contain; }
 #minimaxKeyList .managed-account-row {
   grid-template-columns: minmax(0, 1fr) auto;
 }

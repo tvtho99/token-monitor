@@ -54,15 +54,6 @@ function runAgySwitcher(_event, command, input) {
   if (command === 'switch') {
     const target = fakeAccounts.find(account => account.id === input.id);
     assert.ok(target, 'switch target is an Orca account');
-    if (target.id === fakeAccounts[1].id) {
-      if (!input.confirmationId) {
-        return {
-          ok: false, code: 'blocked', blockers: [{ pid: 1234, name: 'agy.exe' }],
-          confirmationId: 'close-agy-for-second'
-        };
-      }
-      assert.equal(input.confirmationId, 'close-agy-for-second');
-    }
     activeId = target.id;
     return status();
   }
@@ -119,7 +110,7 @@ async function smoke() {
       if (await js(condition)) return;
       await pause(30);
     }
-    const page = await js('({settings: isSettingsPanelOpen(), limits: state.settingsSections?.limits, provider: state.limitProviderSettingsExpanded, bridge: Boolean(window.tokenMonitor.agySwitcher)})');
+    const page = await js('({settings: isSettingsPanelOpen(), limits: state.settingsSections?.limits, provider: state.limitProviderSettingsExpanded, rows: Array.from(document.querySelectorAll(".limit-provider-row"), row => ({id: row.dataset.provider, visibility: row.checkVisibility(), class: row.className})), bridge: Boolean(window.tokenMonitor.agySwitcher)})');
     throw new Error('Timed out waiting for ' + label + ' ' + JSON.stringify(page) + (errors[0] ? ' (' + errors[0] + ')' : ''));
   }
   const click = async selector => {
@@ -128,7 +119,6 @@ async function smoke() {
   };
   const button = action => '#agySwitcherPanel [data-agy-action="' + action + '"]';
   const switchFor = id => button('switch') + '[data-agy-id="' + id + '"]';
-  const dialog = '#agySwitcherPanel dialog[open]';
 
   await waitFor('state.stats?.periods?.today?.totalTokens === 42', 'app initialization');
   await click('#settingsButton');
@@ -136,17 +126,14 @@ async function smoke() {
   await click('.limit-provider-row[data-provider="antigravity"] .limit-provider-main');
   await waitFor('document.querySelectorAll("#agySwitcherPanel .agy-session-row").length === 9', '9 Orca account rows');
 
-  // Verify no leftover saved-session controls exist.
   for (const removed of ['capture', 'rename', 'quota', 'clearQuota', 'remove', 'import']) {
     assert.equal(await js('Boolean(' + find(button(removed)) + ')'), false, 'no leftover ' + removed + ' control');
   }
-
-  // Verify active marker only on first account and Switch on the other 8.
+  assert.equal(await js('Boolean(' + find('#agySwitcherPanel dialog') + ')'), false, 'no confirmation dialog');
   assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 8);
   assert.equal(await js('Boolean(' + find(switchFor(fakeAccounts[0].id)) + ')'), false);
   assert.equal(await js(available(switchFor(fakeAccounts[1].id))), true);
 
-  // Verify no horizontal overflow or clipped rows across all 9 accounts.
   const layout = await js(`(() => {
     const panel = document.querySelector('#agySwitcherPanel');
     const panelRect = panel.getBoundingClientRect();
@@ -161,35 +148,24 @@ async function smoke() {
   assert.equal(layout.scrollWidth <= layout.clientWidth + 1, true, 'AGY panel fits horizontally');
   assert.equal(layout.clipped, 0, 'no Orca account rows are clipped');
 
-  // Verify process confirmation dialog: defaults to Cancel, Cancel keeps active unchanged, Confirm switches.
+  // Direct switch with no confirmation dialog.
   await click(switchFor(fakeAccounts[1].id));
-  await waitFor('Boolean(' + find(dialog) + '?.textContent?.includes("agy.exe"))', 'process warning');
-  assert.equal(await js('document.activeElement === ' + find(button('cancel'))), true, 'process warning defaults focus to Cancel');
-  await click(button('cancel'));
-  await waitFor('!' + find(dialog), 'confirmation dismissed');
-  assert.equal(activeId, fakeAccounts[0].id);
-
-  await click(switchFor(fakeAccounts[1].id));
-  await waitFor('Boolean(' + find(dialog) + ')', 'second process warning');
-  await pause(400);
-  await click(button('confirm'));
   await waitFor('!' + find(switchFor(fakeAccounts[1].id)) + ' && ' + available(switchFor(fakeAccounts[0].id)), 'second account active');
   assert.equal(activeId, fakeAccounts[1].id);
+  assert.match(await js(find('#agySwitcherPanel') + '.textContent'), /Existing sessions keep their account/);
 
-  // Verify Orca-unavailable state shows user-facing error and disables switching.
   orcaMode = 'stopped';
   await click(button('refresh'));
   await waitFor(find('#agySwitcherPanel') + '.textContent.includes("Orca is not running")', 'Orca unavailable message');
   assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 0);
 
-  // Verify Orca-not-installed state hides the panel with no error text.
   orcaMode = 'notInstalled';
   await click(button('refresh'));
   await waitFor(find('#agySwitcherPanel') + '.hidden === true', 'AGY panel hidden when Orca not installed');
 
   assert.deepEqual(errors, [], 'unexpected renderer console errors');
   win.destroy();
-  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, no saved-session controls, process confirmation, Orca unavailable, Orca not installed)');
+  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, direct switch without dialog, Orca unavailable, Orca not installed)');
 }
 
 const deadline = setTimeout(() => {

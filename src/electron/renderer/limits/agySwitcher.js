@@ -8,9 +8,8 @@
 })(typeof window !== 'undefined' ? window : null, function agySwitcherApi(identity) {
   const emailKey = value => String(value || '').trim().toLowerCase();
   const errors = new Set([
-    'unavailable', 'legacyRunning', 'processesChanged', 'blocked', 'notFound',
-    'invalid', 'processScanFailed', 'orcaUnavailable', 'orcaSwitchFailed',
-    'orcaTimeout', 'orcaVerifyFailed', 'io', 'busy'
+    'unavailable', 'notFound', 'invalid', 'orcaNotInstalled',
+    'orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout', 'orcaVerifyFailed', 'busy'
   ]);
 
   function create({ document, container, t, getLocale, getSettings, isVisible, run, onChange }) {
@@ -42,12 +41,7 @@
     const error = make('p', 'settings-note error');
     error.setAttribute('role', 'alert');
     const list = make('ul', 'managed-account-list agy-session-list');
-    const dialog = make('dialog', 'sync-content-dialog agy-switcher-dialog');
-    dialog.setAttribute('aria-labelledby', 'agySwitcherDialogTitle');
-    dialog.setAttribute('aria-describedby', 'agySwitcherDialogDescription');
-    dialog.addEventListener('cancel', event => { if (pending) event.preventDefault(); });
-    dialog.addEventListener('close', () => { if (!dialog.open) dialog.replaceChildren(); });
-    container.append(title, current, actions, notice, error, list, dialog);
+    container.append(title, current, actions, notice, error, list);
     container.hidden = false;
 
     let state = null;
@@ -67,14 +61,14 @@
       return Boolean(liveKey() && emailKey(account.email) === liveKey());
     };
     const findAccount = account => {
-      const list = state?.accounts || [];
+      const listItems = state?.accounts || [];
       if (account?.id) {
-        const byId = list.find(entry => entry.id === account.id);
+        const byId = listItems.find(entry => entry.id === account.id);
         if (byId) return byId;
       }
       const email = emailKey(account?.accountEmail || account?.email);
       if (!email) return null;
-      const matches = list.filter(entry => emailKey(entry.email) === email);
+      const matches = listItems.filter(entry => emailKey(entry.email) === email);
       return matches.length === 1 ? matches[0] : null;
     };
 
@@ -187,7 +181,10 @@
       if (result.ok) {
         state = result;
         noticeKey = command === 'switch' ? 'switched' : '';
-      } else if (!result.confirmationId) {
+      } else if (result.code === 'orcaNotInstalled') {
+        container.hidden = true;
+        state = null;
+      } else {
         errorKey = errors.has(result.code) ? result.code : 'unexpected';
         if (result.code === 'orcaUnavailable') state = null;
       }
@@ -203,68 +200,10 @@
       }
       visible = next;
       if (visible) void refresh();
-      else if (dialog.open) dialog.close();
     }
 
-    async function switchTo(account, confirmationId) {
-      const trigger = document.activeElement;
-      const result = await operate('switch', confirmationId ? { id: account.id, confirmationId } : { id: account.id });
-      if (result?.confirmationId && isVisible()) {
-        showDialog({
-          titleText: tr('blockTitle'), description: tr('blockDescription'),
-          fields: (result.blockers || []).map(blocker => make('p', 'settings-note', tr('process', blocker))),
-          submitText: tr('closeAndSwitch'), trigger,
-          submit: () => {
-            dialog.close();
-            return switchTo(account, result.confirmationId);
-          }
-        });
-      }
-    }
-
-    function showDialog({ titleText, description, fields = [], submitText, submit, trigger = document.activeElement }) {
-      const heading = make('strong', '', titleText);
-      heading.id = 'agySwitcherDialogTitle';
-      const copy = make('p', 'settings-note', description);
-      copy.id = 'agySwitcherDialogDescription';
-      const form = make('form', 'agy-switcher-form');
-      const message = make('p', 'settings-note error');
-      message.setAttribute('role', 'alert');
-      message.hidden = true;
-      const controls = make('div', 'settings-actions');
-      const cancel = button('cancel', () => {
-        if (pending) return;
-        dialog.close();
-        if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
-      });
-      cancel.textContent = t('settings.common.cancel');
-      const openedAt = Date.now();
-      const apply = async event => {
-        event.preventDefault?.();
-        if (pending || (event.detail > 0 && Date.now() - openedAt < 350)) return;
-        cancel.disabled = true;
-        confirm.disabled = true;
-        const result = await submit();
-        cancel.disabled = false;
-        confirm.disabled = false;
-        if (!dialog.open || !dialog.contains(confirm)) return;
-        if (result?.ok) {
-          dialog.close();
-          if (trigger?.isConnected && !trigger.disabled) trigger.focus({ preventScroll: true });
-          else refreshButton.focus({ preventScroll: true });
-        } else if (errorKey) {
-          message.textContent = tr(errorKey);
-          message.hidden = false;
-          confirm.focus({ preventScroll: true });
-        }
-      };
-      const confirm = button('confirm', apply);
-      confirm.textContent = submitText;
-      controls.append(cancel, confirm);
-      form.append(...fields, message, controls);
-      dialog.replaceChildren(heading, copy, form);
-      dialog.showModal();
-      cancel.focus({ preventScroll: true });
+    function switchTo(account) {
+      return operate('switch', { id: account.id });
     }
 
     function inlineAction(account, name) {
