@@ -104,11 +104,11 @@ async function syncCodexSelectionToOrca(activeAccount, deps = {}) {
 
 async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
   const key = String(targetAccountKey || '').trim();
-  if (!key) return { ok: false, code: 'invalid', error: 'Invalid Orca Codex account key.' };
+  if (!key) return { ok: false, code: 'invalid' };
   const isEnabled = deps.isEnabled || (() => true);
-  if (!isEnabled()) return { ok: false, code: 'orcaUnavailable', error: 'Orca account sync is disabled.' };
+  if (!isEnabled()) return { ok: false, code: 'orcaUnavailable' };
   const installed = deps.isInstalled || (() => Boolean(findOrcaCliBinary()));
-  if (!installed()) return { ok: false, code: 'orcaNotInstalled', error: 'Orca is not installed.' };
+  if (!installed()) return { ok: false, code: 'orcaNotInstalled' };
 
   const readSnapshot = deps.readSnapshot || (opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }));
   const clearCache = deps.clearCache || clearOrcaSnapshotCache;
@@ -123,7 +123,7 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
   }
   const accounts = Array.isArray(snapshot?.codex?.accounts) ? snapshot.codex.accounts : null;
   if (!accounts) {
-    return { ok: false, code: 'orcaUnavailable', error: 'Orca is not running.' };
+    return { ok: false, code: 'orcaUnavailable' };
   }
 
   const matches = accounts.filter(entry => {
@@ -136,11 +136,11 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
 
   if (matches.length !== 1) {
     const code = matches.length > 1 ? 'orcaAmbiguous' : 'notFound';
-    return { ok: false, code, error: matches.length > 1 ? 'Multiple matching Codex accounts found in Orca.' : 'Orca Codex account not found.' };
+    return { ok: false, code };
   }
 
   const rawId = typeof matches[0].id === 'string' ? matches[0].id.trim().toLowerCase() : '';
-  if (!UUID.test(rawId)) return { ok: false, code: 'orcaSwitchFailed', error: 'Orca returned an invalid account id.' };
+  if (!UUID.test(rawId)) return { ok: false, code: 'orcaSwitchFailed' };
 
   let selectResult;
   try {
@@ -160,7 +160,7 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
 
   if (!after) {
     const code = selectResult?.timedOut ? 'orcaTimeout' : 'orcaUnavailable';
-    return { ok: false, code, error: 'Orca could not confirm the selected account.' };
+    return { ok: false, code };
   }
   const actual = hostCodexSelection(after);
   const confirmed = actual === rawId;
@@ -168,7 +168,7 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
     return { ok: true, activeAccountId: 'orca-codex:' + key, activeAccountKey: key };
   }
   const code = selectResult?.timedOut ? 'orcaTimeout' : (selectResult?.ok === true ? 'orcaVerifyFailed' : (selectResult?.code || 'orcaSwitchFailed'));
-  return { ok: false, code, error: 'Orca could not switch the Codex account.' };
+  return { ok: false, code };
 }
 
 module.exports = { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount };

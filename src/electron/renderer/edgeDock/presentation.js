@@ -619,15 +619,21 @@
                 (live.accountKey && live.accountKey === account.record.accountKey)
                 || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
               ));
+      const orcaOnlySwitchId = id === 'codex' && !managed
+        && account.record.sourceDetail === 'orca'
+        && account.record.accountKey
+        && account.record.source !== 'remote'
+        ? `orca-codex:${account.record.accountKey}`
+        : '';
       const switchable = (grouped ? !active : true)
-        ? managed
-        : null;
+        ? (managed ? String(managed.id || '') : orcaOnlySwitchId)
+        : '';
       return {
         ...account,
         summary: {
           ...account.summary,
           active,
-          switchAccountId: switchable ? String(switchable.id || '') : ''
+          switchAccountId: switchable
         }
       };
     });

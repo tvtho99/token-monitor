@@ -5062,10 +5062,21 @@ function providersByLimitProviderId(providers) {
 function codexSwitchAccountForProvider(provider) {
   if (!provider || provider.provider !== 'codex') return null;
   if (!provider.accountKey && !provider.accountEmail) return null;
-  return (state.settings?.codexManagedAccounts || []).find((account) => {
+  const managed = (state.settings?.codexManagedAccounts || []).find((account) => {
     if (account.enabled === false) return false;
     return accountIdentityApi.codexAccountMatchesProvider(account, provider);
   }) || null;
+  if (managed) return managed;
+  if (provider.sourceDetail === 'orca' && provider.accountKey && provider.source !== 'remote') {
+    return {
+      id: `orca-codex:${provider.accountKey}`,
+      accountKey: provider.accountKey,
+      accountEmail: provider.accountEmail || '',
+      enabled: true,
+      source: 'orca'
+    };
+  }
+  return null;
 }
 
 function codexActiveAccountMatchesProvider(provider) {
@@ -20017,6 +20028,9 @@ function createLegacyAccountOwners() {
  if (window.tokenMonitor.orca) {
    const applyOrcaActiveKeys = keys => {
      state.orcaActiveAccounts = keys && typeof keys === 'object' ? keys : null;
+     if (state.orcaActiveAccounts?.codex) {
+       clearCodexPendingActiveAccount();
+     }
      applyCodexActiveAccountFromStats();
      renderLimits();
      renderCodexAccounts();

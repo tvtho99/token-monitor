@@ -191,9 +191,23 @@ function createOrcaActiveAccountsOwner({
   };
 }
 
+function createMatchedOrcaKeysPublisher({ getMatchedKeys, send }) {
+  let last = null;
+  return function publish() {
+    const next = getMatchedKeys() || { ...EMPTY_KEYS };
+    if (last && next.codex === last.codex && next.claude === last.claude && next.antigravity === last.antigravity) {
+      return false;
+    }
+    last = { codex: next.codex || null, claude: next.claude || null, antigravity: next.antigravity || null };
+    send({ ...last });
+    return true;
+  };
+}
+
 module.exports = {
   readClaudeAccountUuidFromHome,
   resolveOrcaActiveAccounts,
   resolveMatchedActiveKeys,
-  createOrcaActiveAccountsOwner
+  createOrcaActiveAccountsOwner,
+  createMatchedOrcaKeysPublisher
 };

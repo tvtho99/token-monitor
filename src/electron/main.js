@@ -687,7 +687,7 @@ function removeAntigravityManagedAccount(...args) { return antigravityAccountSer
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
-const { createOrcaActiveAccountsOwner } = require('./providers/orcaActiveAccounts');
+const { createOrcaActiveAccountsOwner, createMatchedOrcaKeysPublisher } = require('./providers/orcaActiveAccounts');
 const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
 function matchedOrcaActiveKeysForLocal(stats = latestStats) {
@@ -702,10 +702,17 @@ function matchedOrcaActiveKeysForLocal(stats = latestStats) {
   return orcaActiveAccountsOwner.getMatchedKeys(localProviders);
 }
 
-function pushOrcaActiveAccounts() {
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send('orca:activeAccounts', matchedOrcaActiveKeysForLocal());
+const orcaMatchedKeysPublisher = createMatchedOrcaKeysPublisher({
+  getMatchedKeys: () => matchedOrcaActiveKeysForLocal(),
+  send: keys => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('orca:activeAccounts', keys);
+    }
   }
+});
+
+function pushOrcaActiveAccounts() {
+  if (typeof orcaMatchedKeysPublisher === 'function') orcaMatchedKeysPublisher();
 }
 const orcaActiveAccountsOwner = createOrcaActiveAccountsOwner({
   isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
@@ -1132,8 +1139,8 @@ async function switchCodexSystemAccount(id) {
       });
       if (result?.ok) {
         codexPresentationActiveAccountId = id;
-        codexPresentationPendingAccountId = id;
-        codexPresentationPendingSince = Date.now();
+        codexPresentationPendingAccountId = '';
+        codexPresentationPendingSince = 0;
         pushCodexActiveAccountToRenderer({ id, email: '', accountKey: targetKey, accountLabel: '' });
         if (latestStats) refreshLimitStatsPresentation();
         setImmediate(repaintDockSurfaces);
@@ -1174,6 +1181,9 @@ async function switchCodexSystemAccount(id) {
           clearCache: clearOrcaSnapshotCache,
           onSnapshot: snapshot => {
             if (typeof orcaActiveAccountsOwner !== 'undefined') orcaActiveAccountsOwner.applySnapshot(snapshot);
+            // Orca re-read after switch is authoritative: clear pending state so later Orca changes apply immediately.
+            codexPresentationPendingAccountId = '';
+            codexPresentationPendingSince = 0;
           }
         });
         if (orcaSync.status === 'partial') {
@@ -5676,6 +5686,7 @@ function refreshLimitStatsPresentation({ dockSynced = false } = {}) {
   if (!latestStats) return;
   const visibleStats = electronPresentationStats(latestStats);
   migrateCodexAdditionalLimits(visibleStats);
+  if (typeof pushOrcaActiveAccounts === 'function') pushOrcaActiveAccounts();
   scheduleMacWidgetSnapshot(visibleStats, captureMacWidgetProducerOwner());
   if (!dockSynced) repaintDockSurfaces();
   updateTrayDisplay();
@@ -5936,9 +5947,29 @@ const widgetInvites = createWidgetInvites({
 });
 
 function enabledTrayCodexAccounts() {
-  return sortCodexAccountsForDisplay(
-    codexAccountsForRenderer().filter((account) => account.enabled !== false)
-  );
+  const managed = codexAccountsForRenderer().filter((account) => account.enabled !== false);
+  const localDeviceId = settings?.deviceId || '';
+  const device = Array.isArray(latestStats?.devices)
+    ? latestStats.devices.find(entry => entry?.deviceId === localDeviceId) || (latestStats.devices.length === 1 ? latestStats.devices[0] : null)
+    : null;
+  const localProviders = Array.isArray(device?.limits?.providers)
+    ? device.limits.providers
+    : (Array.isArray(latestStats?.limits?.providers) ? latestStats.limits.providers : []);
+  const orcaOnly = [];
+  for (const row of localProviders) {
+    if (row?.provider !== 'codex' || row.sourceDetail !== 'orca' || !row.accountKey || row.source === 'remote') continue;
+    if (managed.some(entry => entry.accountKey === row.accountKey)) continue;
+    if (orcaOnly.some(entry => entry.accountKey === row.accountKey)) continue;
+    orcaOnly.push({
+      id: `orca-codex:${row.accountKey}`,
+      accountKey: row.accountKey,
+      accountEmail: row.accountEmail || '',
+      accountName: row.accountLabel || row.accountEmail || '',
+      enabled: true,
+      source: 'orca'
+    });
+  }
+  return sortCodexAccountsForDisplay([...managed, ...orcaOnly]);
 }
 
 function syncCodexPresentationActiveAccount() {
@@ -5946,8 +5977,15 @@ function syncCodexPresentationActiveAccount() {
   const localDeviceId = settings?.deviceId || '';
   const orcaCodexKey = typeof matchedOrcaActiveKeysForLocal === 'function' ? matchedOrcaActiveKeysForLocal().codex : null;
   const orcaMatchedId = orcaCodexKey
-    ? codexAccountIdForProvider(accounts, { provider: 'codex', accountKey: orcaCodexKey })
+    ? (codexAccountIdForProvider(accounts, { provider: 'codex', accountKey: orcaCodexKey })
+      || (accounts.some(entry => entry.id === `orca-codex:${orcaCodexKey}`) ? `orca-codex:${orcaCodexKey}` : ''))
     : '';
+  if (orcaMatchedId && !codexSwitchLaneBusy) {
+    codexPresentationActiveAccountId = orcaMatchedId;
+    codexPresentationPendingAccountId = '';
+    codexPresentationPendingSince = 0;
+    return;
+  }
   const liveProvider = localLiveCodexProvider(latestStats, localDeviceId);
   const selection = reconcileCodexAccountSelection({
     detectedAccountId: orcaMatchedId || codexAccountIdForProvider(accounts, liveProvider),
@@ -6013,7 +6051,10 @@ async function switchCodexAccountFromTray(accountId) {
       try {
         const result = await switchCodexSystemAccount(accountId);
         if (!result?.ok) {
-          showTrayCodexSwitchError(result?.error);
+          const locale = trayMenuLocale();
+          const codeKey = result?.code ? `limits.codex.orcaSwitchError.${result.code}` : '';
+          const translated = codeKey ? translate(locale, codeKey) : '';
+          showTrayCodexSwitchError(translated && translated !== codeKey ? translated : result?.error);
           return;
         }
         if (result?.partial && result?.orcaWarning) {

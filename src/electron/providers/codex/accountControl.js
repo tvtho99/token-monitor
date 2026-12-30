@@ -77,6 +77,11 @@
     }
 
     function failureMessage(resultOrError) {
+      if (resultOrError?.code) {
+        const key = `limits.codex.orcaSwitchError.${resultOrError.code}`;
+        const translated = translate(key);
+        if (translated && translated !== key) return translated;
+      }
       return resultOrError?.error || resultOrError?.message || translate('limits.codex.switchFailed');
     }
 
