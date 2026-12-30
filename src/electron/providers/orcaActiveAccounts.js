@@ -5,7 +5,7 @@ const path = require('node:path');
 const { codexAccountKey } = require('../../shared/providers/codex/auth');
 const { claudeFallbackIdentityFromOauth } = require('../../shared/providers/claude/limits');
 const { accountKey: antigravityAccountKey } = require('../../shared/providers/antigravity/oauth');
-const { isOrcaInstalled, readOrcaAccountSnapshot } = require('../../shared/orcaAccounts');
+const { findOrcaCliBinary, readOrcaAccountSnapshot } = require('../../shared/orcaAccounts');
 
 const EMPTY_KEYS = Object.freeze({ codex: null, claude: null, antigravity: null });
 
@@ -29,7 +29,7 @@ function readClaudeAccountUuidFromHome(homePath, expectedOrgUuid, readFileSync =
   }
 }
 
-function hostSelectedAccount(section) {
+function hostSelectedAccount(section, runtimeField) {
   if (!section || typeof section !== 'object' || !Array.isArray(section.accounts)) return null;
   const byRuntime = section.activeAccountIdsByRuntime;
   const rawId = byRuntime && typeof byRuntime === 'object' && Object.hasOwn(byRuntime, 'host')
@@ -37,7 +37,9 @@ function hostSelectedAccount(section) {
     : section.activeAccountId;
   const selectedId = typeof rawId === 'string' ? rawId.trim() : '';
   if (!selectedId) return null;
-  return section.accounts.find(entry => entry && typeof entry === 'object' && String(entry.id || '').trim() === selectedId) || null;
+  const match = section.accounts.find(entry => entry && typeof entry === 'object' && String(entry.id || '').trim() === selectedId) || null;
+  if (match && runtimeField && String(match[runtimeField] || '').trim().toLowerCase() === 'wsl') return null;
+  return match;
 }
 
 function resolveOrcaActiveAccounts(snapshot, { enabled = true, readFileSync = fs.readFileSync } = {}) {
@@ -46,7 +48,7 @@ function resolveOrcaActiveAccounts(snapshot, { enabled = true, readFileSync = fs
   }
 
   let codex = null;
-  const codexAccount = hostSelectedAccount(snapshot.codex);
+  const codexAccount = hostSelectedAccount(snapshot.codex, 'managedHomeRuntime');
   if (codexAccount) {
     const email = normalizedEmail(codexAccount.email);
     const providerAccountId = String(codexAccount.providerAccountId || codexAccount.workspaceAccountId || '').trim().toLowerCase();
@@ -56,7 +58,7 @@ function resolveOrcaActiveAccounts(snapshot, { enabled = true, readFileSync = fs
   }
 
   let claude = null;
-  const claudeAccount = hostSelectedAccount(snapshot.claude);
+  const claudeAccount = hostSelectedAccount(snapshot.claude, 'managedAuthRuntime');
   if (claudeAccount) {
     const email = normalizedEmail(claudeAccount.email);
     const organizationUuid = String(claudeAccount.organizationUuid || '').trim();
@@ -128,7 +130,7 @@ function keysFromResolved(resolved) {
 
 function createOrcaActiveAccountsOwner({
   isEnabled = () => true,
-  isInstalled = isOrcaInstalled,
+  isInstalled = () => Boolean(findOrcaCliBinary()),
   readSnapshot = opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
   readFileSync = fs.readFileSync,
   onChange = () => {}

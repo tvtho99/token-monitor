@@ -106,6 +106,7 @@ test('owner clears stale selection when Orca becomes unavailable, exposes only a
   const bypassFlags = [];
   const owner = createOrcaActiveAccountsOwner({
     isEnabled: () => true,
+    isInstalled: () => true,
     readSnapshot: async opts => {
       calls++;
       bypassFlags.push(Boolean(opts?.orcaSnapshotBypassCache));

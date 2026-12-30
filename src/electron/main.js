@@ -1158,6 +1158,16 @@ async function switchCodexSystemAccount(id) {
         pushCodexActiveAccountToRenderer(result.activeAccount);
         pushSettingsToRenderer();
         if (latestStats) refreshLimitStatsPresentation();
+        void refreshCodexManagedAccountLimits(id, 'system-account-switch')
+          .then((refreshResult) => {
+            if (!refreshResult?.ok) {
+              console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
+            }
+            if (latestStats) refreshLimitStatsPresentation();
+          })
+          .catch((error) => {
+            console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
+          });
         const orcaSync = await syncCodexSelectionToOrca(result.activeAccount, {
           isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
           readSnapshot: opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }),
@@ -1169,16 +1179,6 @@ async function switchCodexSystemAccount(id) {
         if (orcaSync.status === 'partial') {
           orcaPartialWarning = orcaSync.code || 'default';
         }
-        void refreshCodexManagedAccountLimits(id, 'system-account-switch')
-          .then((refreshResult) => {
-            if (!refreshResult?.ok) {
-              console.log(`[codex] post-switch refresh failed: ${refreshResult?.error || 'unknown error'}`);
-            }
-            if (latestStats) refreshLimitStatsPresentation();
-          })
-          .catch((error) => {
-            console.log(`[codex] post-switch refresh failed: ${error?.message || error}`);
-          });
       }
     });
     if (switchResult?.ok && orcaPartialWarning) {
@@ -5992,6 +5992,16 @@ function showTrayRefreshError(error) {
   }
 }
 
+function showTrayCodexOrcaPartial(body) {
+  const locale = trayMenuLocale();
+  const title = translate(locale, 'trayMenu.codexOrcaPartialTitle');
+  if (Notification.isSupported()) {
+    new Notification({ title, body: String(body || '') }).show();
+  } else {
+    dialog.showMessageBox({ type: 'warning', title, message: title, detail: String(body || '') });
+  }
+}
+
 async function switchCodexAccountFromTray(accountId) {
   if (trayCodexSwitchInFlight || !accountId) return;
   const currentId = codexPresentationPendingAccountId || codexPresentationActiveAccountId;
@@ -6011,7 +6021,7 @@ async function switchCodexAccountFromTray(accountId) {
           const key = `limits.codex.orcaPartial.${result.orcaWarning}`;
           const translated = translate(locale, key);
           const body = translated && translated !== key ? translated : translate(locale, 'limits.codex.orcaPartial.default');
-          showTrayCodexSwitchError(body);
+          showTrayCodexOrcaPartial(body);
         }
       } catch (error) {
         showTrayCodexSwitchError(error?.message || error);

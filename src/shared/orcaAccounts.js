@@ -411,7 +411,7 @@ async function readOrcaAccountSnapshot(deps = {}) {
   }
   try {
     const value = await runPromise;
-    if (!bypassCache) {
+    if (!bypassCache && cache.get(cacheKey)?.promise === runPromise) {
       cache.set(cacheKey, {
         expiresAt: nowFn() + Number(deps.orcaSnapshotCacheTtlMs || ORCA_SNAPSHOT_CACHE_TTL_MS),
         value,

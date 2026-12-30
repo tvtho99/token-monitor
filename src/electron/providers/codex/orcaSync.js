@@ -3,12 +3,17 @@
 const { codexAccountKey } = require('../../../shared/providers/codex/auth');
 const {
   clearOrcaSnapshotCache,
-  isOrcaInstalled,
+  findOrcaCliBinary,
   readOrcaAccountSnapshot,
   selectOrcaAccount
 } = require('../../../shared/orcaAccounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+function isHostCodexEntry(entry) {
+  if (!entry || typeof entry !== 'object') return false;
+  return String(entry.managedHomeRuntime || '').trim().toLowerCase() !== 'wsl';
+}
 
 function hostCodexSelection(snapshot) {
   const codex = snapshot?.codex;
@@ -24,7 +29,7 @@ async function syncCodexSelectionToOrca(activeAccount, deps = {}) {
   const isEnabled = deps.isEnabled || (() => true);
   if (!isEnabled()) return { status: 'skipped', reason: 'disabled' };
 
-  const installed = deps.isInstalled || isOrcaInstalled;
+  const installed = deps.isInstalled || (() => Boolean(findOrcaCliBinary()));
   if (!installed()) return { status: 'skipped', reason: 'notInstalled' };
 
   const readSnapshot = deps.readSnapshot || (opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }));
@@ -51,7 +56,7 @@ async function syncCodexSelectionToOrca(activeAccount, deps = {}) {
   }
 
   const matches = accounts.filter(entry => {
-    if (!entry || typeof entry !== 'object') return false;
+    if (!isHostCodexEntry(entry)) return false;
     const entryEmail = String(entry.email || '').trim().toLowerCase();
     const entryWorkspace = String(entry.providerAccountId || entry.workspaceAccountId || '').trim().toLowerCase();
     if (!entryEmail && !entryWorkspace) return false;
@@ -102,7 +107,7 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
   if (!key) return { ok: false, code: 'invalid', error: 'Invalid Orca Codex account key.' };
   const isEnabled = deps.isEnabled || (() => true);
   if (!isEnabled()) return { ok: false, code: 'orcaUnavailable', error: 'Orca account sync is disabled.' };
-  const installed = deps.isInstalled || isOrcaInstalled;
+  const installed = deps.isInstalled || (() => Boolean(findOrcaCliBinary()));
   if (!installed()) return { ok: false, code: 'orcaNotInstalled', error: 'Orca is not installed.' };
 
   const readSnapshot = deps.readSnapshot || (opts => readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(opts?.orcaSnapshotBypassCache) }));
@@ -122,7 +127,7 @@ async function switchOrcaOnlyCodexAccount(targetAccountKey, deps = {}) {
   }
 
   const matches = accounts.filter(entry => {
-    if (!entry || typeof entry !== 'object') return false;
+    if (!isHostCodexEntry(entry)) return false;
     const entryEmail = String(entry.email || '').trim().toLowerCase();
     const entryWorkspace = String(entry.providerAccountId || entry.workspaceAccountId || '').trim().toLowerCase();
     if (!entryEmail && !entryWorkspace) return false;

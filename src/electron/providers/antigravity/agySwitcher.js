@@ -4,7 +4,7 @@ const { spawn } = require('node:child_process');
 const { randomUUID } = require('node:crypto');
 const path = require('node:path');
 const { accountKey } = require('../../../shared/providers/antigravity/oauth');
-const { clearOrcaSnapshotCache, isOrcaInstalled, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
+const { clearOrcaSnapshotCache, findOrcaCliBinary, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORCA_ID_PREFIX = 'orca-';
@@ -95,7 +95,7 @@ function createAgySwitcher({
   readOrcaAccounts = () => Promise.resolve(null),
   selectOrcaAccount = selectOrcaAccountWithCli,
   clearOrcaCache = clearOrcaSnapshotCache,
-  isInstalled = isOrcaInstalled
+  isInstalled = () => Boolean(findOrcaCliBinary())
 }) {
   let busy = false;
   let confirmation;

@@ -41,6 +41,7 @@ function setup(runHelper = async () => ({ ok: true, blockers: [] }), extra = {})
     readOrcaAccounts: async () => orcaSnapshot(),
     selectOrcaAccount: async () => ({ ok: true }),
     clearOrcaCache: () => {},
+    isInstalled: () => true,
     ...extra
   });
 }

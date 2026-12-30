@@ -181,6 +181,7 @@ test('stale poll started before applySnapshot cannot overwrite the marker', asyn
   let resolveStalePoll;
   const owner = createOrcaActiveAccountsOwner({
     isEnabled: () => true,
+    isInstalled: () => true,
     readSnapshot: () => new Promise(resolve => { resolveStalePoll = resolve; })
   });
 
@@ -198,4 +199,56 @@ test('stale poll started before applySnapshot cannot overwrite the marker', asyn
   ));
   await stalePoll;
   assert.equal(owner.getKeys().codex, codexAccountKey('b@example.test', 'ws-b'));
+});
+
+test('readOrcaAccountSnapshot does not poison cache when cleared during an in-flight read', async () => {
+  const { readOrcaAccountSnapshot } = require('../../src/shared/orcaAccounts');
+  const cache = new Map();
+  let call = 0;
+  let finishFirst;
+  const execFile = (_cli, _args, _opts, cb) => {
+    call++;
+    if (call === 1) {
+      finishFirst = () => cb(null, JSON.stringify({ ok: true, result: { codex: { activeAccountId: 'stale' } } }));
+      return;
+    }
+    cb(null, JSON.stringify({ ok: true, result: { codex: { activeAccountId: 'fresh' } } }));
+  };
+  const firstPromise = readOrcaAccountSnapshot({ orcaCliPath: 'orca.exe', orcaSnapshotCache: cache, execFile });
+  cache.clear();
+  finishFirst();
+  await firstPromise;
+  const second = await readOrcaAccountSnapshot({ orcaCliPath: 'orca.exe', orcaSnapshotCache: cache, execFile });
+  assert.equal(second.codex.activeAccountId, 'fresh');
+  assert.equal(call, 2);
+});
+
+test('skips WSL-runtime Orca Codex entries so they neither cause ambiguity nor get selected', async () => {
+  const { switchOrcaOnlyCodexAccount } = require('../../src/electron/providers/codex/orcaSync');
+  let hostId = UUID_2;
+  const mixed = [
+    { id: UUID_1, email: 'same@example.test', providerAccountId: 'ws-same', managedHomeRuntime: 'host' },
+    { id: UUID_3, email: 'same@example.test', providerAccountId: 'ws-same', managedHomeRuntime: 'wsl' }
+  ];
+  const selected = [];
+  const deps = {
+    isEnabled: () => true,
+    isInstalled: () => true,
+    readSnapshot: async () => codexSnapshot(mixed, hostId),
+    clearCache: () => {},
+    selectAccount: async ({ account }) => {
+      selected.push(account);
+      hostId = account;
+      return { ok: true };
+    }
+  };
+  const target = { email: 'same@example.test', accountKey: codexAccountKey('same@example.test', 'ws-same'), providerAccountId: 'ws-same' };
+  const syncRes = await syncCodexSelectionToOrca(target, deps);
+  assert.deepEqual(syncRes, { status: 'ok', selector: UUID_1 });
+  assert.deepEqual(selected, [UUID_1]);
+
+  hostId = UUID_2;
+  const onlyRes = await switchOrcaOnlyCodexAccount(target.accountKey, deps);
+  assert.equal(onlyRes.ok, true);
+  assert.deepEqual(selected, [UUID_1, UUID_1]);
 });
