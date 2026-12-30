@@ -184,3 +184,48 @@ test('saves the current owned session and manages snapshot label, quota and remo
   assert.equal(h.switcher.inlineAction(oauth(alpha.email), 'Alpha').current, true);
   await h.show(false);
 });
+
+test('Orca accounts work with no OAuth linked and hide saved-session actions', async () => {
+  const orcaA = { id: 'orca-11111111-1111-4111-8111-111111111111', email: 'a@example.test', label: 'a@example.test', source: 'orca', plan: null, resetAt: null, lastUsedAt: null };
+  const orcaB = { id: 'orca-22222222-2222-4222-8222-222222222222', email: 'b@example.test', label: 'b@example.test', source: 'orca', plan: null, resetAt: null, lastUsedAt: null };
+  let activeEmail = orcaA.email;
+  const h = harness(async (command, input) => {
+    if (command === 'status') return ok([orcaA, orcaB], activeEmail);
+    if (command === 'switch') {
+      if (!input.confirmationId) {
+        return { ok: false, code: 'blocked', confirmationId: 'confirm-orca', blockers: [{ pid: 777, name: 'agy.exe' }] };
+      }
+      activeEmail = orcaB.email;
+      return ok([orcaA, orcaB], activeEmail);
+    }
+    throw new Error('unexpected command ' + command);
+  }, { accounts: [] });
+
+  await h.show();
+  assert.equal(Boolean(h.action('rename', orcaA.id)), false);
+  assert.equal(Boolean(h.action('quota', orcaA.id)), false);
+  assert.equal(Boolean(h.action('remove', orcaA.id)), false);
+  assert.equal(Boolean(h.action('switch', orcaA.id)), false);
+  assert.equal(h.action('switch', orcaB.id).disabled, false);
+  assert.doesNotMatch(h.container.textContent, /Add the matching Google OAuth account/);
+  assert.equal(h.switcher.inlineAction({ accountEmail: orcaB.email, source: 'orca' }, 'Orca B').disabled, undefined);
+
+  h.action('switch', orcaB.id).click();
+  await flush();
+  assert.match(h.container.textContent, /agy\.exe/);
+  await h.action('confirm').click();
+  assert.deepEqual(h.calls.at(-1), ['switch', { id: orcaB.id, confirmationId: 'confirm-orca' }]);
+  assert.equal(h.switcher.inlineAction({ accountEmail: orcaB.email, source: 'orca' }, 'Orca B').current, true);
+});
+
+test('shows user-facing error when Orca is unavailable', async () => {
+  const orcaB = { id: 'orca-22222222-2222-4222-8222-222222222222', email: 'b@example.test', label: 'b@example.test', source: 'orca', plan: null, resetAt: null, lastUsedAt: null };
+  const h = harness(async command => {
+    if (command === 'status') return ok([orcaB], '');
+    return { ok: false, code: 'orcaUnavailable' };
+  }, { accounts: [] });
+
+  await h.show();
+  await h.action('switch', orcaB.id).click();
+  assert.match(h.container.textContent, /Orca is not running/);
+});

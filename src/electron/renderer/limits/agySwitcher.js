@@ -10,7 +10,7 @@
   const errors = new Set([
     'unavailable', 'legacyRunning', 'pendingBackup', 'metadataAfterSwitch', 'processesChanged',
     'blocked', 'notFound', 'badCredential', 'oauthRequired', 'invalid', 'duplicate',
-    'processScanFailed',
+    'processScanFailed', 'orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout', 'orcaVerifyFailed',
     'full', 'io', 'credential', 'invalidReset', 'ownershipRequired', 'busy'
   ]);
 
@@ -86,13 +86,14 @@
         : state ? tr('noLive') : '';
       error.textContent = errorKey ? tr(errorKey) : '';
       error.hidden = !errorKey;
+      const accounts = state?.accounts || [];
+      const hasOrca = accounts.some(account => account.source === 'orca');
       notice.textContent = pending ? tr(pending === 'status' ? 'loading' : 'working')
         : noticeKey ? tr(noticeKey)
-          : state && !emails.size ? tr('oauthRequired') : '';
+          : state && !emails.size && !hasOrca ? tr('oauthRequired') : '';
       notice.hidden = !notice.textContent;
 
       const now = Date.now();
-      const accounts = state?.accounts || [];
       const active = liveKey();
       const pendingRows = Boolean(pending);
       const endTimes = accounts.map(account => Date.parse(account.resetAt)).filter(time => time > now);
@@ -113,34 +114,49 @@
 
     function renderRow(account, linked, now, disabled) {
       const row = make('li', 'managed-account-row agy-session-row');
+      const isOrca = account.source === 'orca';
       const date = value => new Intl.DateTimeFormat(getLocale(), { dateStyle: 'medium', timeStyle: 'short' }).format(new Date(value));
       const outOfQuota = Date.parse(account.resetAt) > now;
       const name = make('strong', 'agy-session-name', mask(account.label) || mask(account.email));
       const meta = [mask(account.label) !== mask(account.email) ? mask(account.email) : '',
+        isOrca ? t('settings.limits.sources.orca') : '',
         ['pro', 'ultra'].includes(account.plan) ? tr(account.plan) : '', isActive(account.email) ? tr('active') : '',
-        linked ? '' : tr('unlinked'), outOfQuota ? tr('outOfQuota', { time: date(account.resetAt) }) : tr('ready'),
+        linked || isOrca ? '' : tr('unlinked'), outOfQuota ? tr('outOfQuota', { time: date(account.resetAt) }) : tr('ready'),
         Number.isFinite(Date.parse(account.lastUsedAt)) ? tr('lastUsed', { time: date(account.lastUsedAt) }) : ''];
       const detail = make('p', 'settings-note', meta.filter(Boolean).join(' · '));
       const controls = make('div', 'settings-actions');
-      const rename = button('rename', () => openRename(account), account.id);
-      const quota = button('quota', () => openQuota(account), account.id);
-      const remove = button('remove', () => openRemove(account), account.id);
-      const rowButtons = [rename, quota];
-      rename.textContent = t('settings.slots.rename');
-      quota.textContent = tr('quota');
-      remove.textContent = tr('remove');
-      if (account.resetAt) {
-        const clear = button('clearQuota', () => operate('setQuota', { id: account.id, resetText: null }), account.id);
-        clear.textContent = tr('clearQuota');
-        rowButtons.push(clear);
+      const rowButtons = [];
+      if (isOrca) {
+        if (!isActive(account.email)) {
+          const switchBtn = button('switch', () => switchTo(account), account.id);
+          switchBtn.textContent = tr('switchShort');
+          rowButtons.push(switchBtn);
+        }
+      } else {
+        const rename = button('rename', () => openRename(account), account.id);
+        const quota = button('quota', () => openQuota(account), account.id);
+        const remove = button('remove', () => openRemove(account), account.id);
+        rowButtons.push(rename, quota);
+        rename.textContent = t('settings.slots.rename');
+        quota.textContent = tr('quota');
+        remove.textContent = tr('remove');
+        if (account.resetAt) {
+          const clear = button('clearQuota', () => operate('setQuota', { id: account.id, resetText: null }), account.id);
+          clear.textContent = tr('clearQuota');
+          rowButtons.push(clear);
+        }
+        rowButtons.push(remove);
       }
-      rowButtons.push(remove);
       for (const control of rowButtons) {
         control.disabled = disabled;
         control.setAttribute('aria-label', tr('rowAction', { action: control.textContent, name: name.textContent }));
       }
-      controls.append(...rowButtons);
-      row.append(name, detail, controls);
+      if (rowButtons.length) {
+        controls.append(...rowButtons);
+        row.append(name, detail, controls);
+      } else {
+        row.append(name, detail);
+      }
       return row;
     }
 
@@ -222,7 +238,7 @@
     }
 
     async function switchTo(account, confirmationId) {
-      if (!linkedEmails().has(emailKey(account.email))) return;
+      if (account.source !== 'orca' && !linkedEmails().has(emailKey(account.email))) return;
       const trigger = document.activeElement;
       const result = await operate('switch', confirmationId ? { id: account.id, confirmationId } : { id: account.id });
       if (result?.confirmationId && isVisible()) {
@@ -336,9 +352,11 @@
 
     function inlineAction(account, name) {
       const email = account.accountEmail || account.email;
-      if (!state || !email || account.source === 'remote' || !linkedEmails().has(emailKey(email))) return null;
-      if (isActive(email)) return { current: true, label: tr('active') };
+      if (!state || !email || account.source === 'remote') return null;
       const snapshot = saved(email);
+      const isOrca = snapshot?.source === 'orca';
+      if (!isOrca && !linkedEmails().has(emailKey(email))) return null;
+      if (isActive(email)) return { current: true, label: tr('active') };
       const label = tr(snapshot ? 'switch' : 'missingSnapshot');
       return {
         label, ariaLabel: tr('rowAction', { action: label, name }),

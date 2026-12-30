@@ -687,9 +687,15 @@ function removeAntigravityManagedAccount(...args) { return antigravityAccountSer
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
+const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
 let activeAgyAccount = null;
 let agyDockPollTimer = null;
 const runAgySwitcher = createAgySwitcher({
+  async readOrcaAccounts({ bypassCache } = {}) {
+    const snapshot = await readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(bypassCache) });
+    return snapshot?.antigravity ?? null;
+  },
+  clearOrcaCache: clearOrcaSnapshotCache,
   onLiveAccount(account) {
     const managed = account && antigravityAccountsForRenderer().find(entry => entry.accountEmail === account.accountEmail);
     const alias = managed?.accountKey && managed.accountKey !== account.accountKey ? managed.accountKey : '';

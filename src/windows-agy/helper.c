@@ -15,7 +15,13 @@ typedef struct CommandResult {
     const char *code;
     ProcList blockers;
     bool rolled_back;
+    bool guard_only;
 } CommandResult;
+
+typedef struct ProcGuardOps {
+    void (*scan)(const GuardRoots *roots, ProcList *out);
+    bool (*stop)(const GuardRoots *roots, const ProcList *approved, ProcList *remaining);
+} ProcGuardOps;
 
 static const char *error_code(Err err) {
     switch (err) {
@@ -126,6 +132,23 @@ static bool parse_blockers(JsonVal array, ProcList *approved) {
     return approved->count > 0;
 }
 
+static const char *stop_blockers_with_ops(const ProcGuardOps *ops, const GuardRoots *roots, bool roots_ready,
+                                          JsonVal request, CommandResult *result) {
+    if (!roots_ready) return "processScanFailed";
+    JsonVal confirmed;
+    if (json_get(request, "approvedBlockers", &confirmed)) {
+        ProcList approved = {0};
+        if (!parse_blockers(confirmed, &approved)) return "invalid";
+        bool stopped = ops->stop(roots, &approved, &result->blockers);
+        if (result->blockers.scan_failed) return "processScanFailed";
+        if (!stopped || result->blockers.total > 0) return "processesChanged";
+        return NULL;
+    }
+    ops->scan(roots, &result->blockers);
+    if (result->blockers.scan_failed) return "processScanFailed";
+    return result->blockers.total > 0 ? "blocked" : NULL;
+}
+
 static const char *switch_account(const SwitchEnv *env, Store *store, const GuardRoots *roots, const WCHAR *id,
                                   JsonVal oauth, JsonVal request, CommandResult *result) {
     const Account *account = store_get(store, id);
@@ -199,16 +222,18 @@ static const char *execute_command(const SwitchEnv *env, Store *store, const Gua
 static const char *run_request(JsonVal request, Store *store, LiveInfo *live, CommandResult *result) {
     WCHAR command[16], path[MAX_PATH];
     JsonVal oauth;
-    if (!text_field(request, "command", command, (int)COUNT_OF(command)) ||
-        !text_field(request, "storePath", path, MAX_PATH) || !path[0] ||
-        !json_get(request, "oauthEmails", &oauth) || json_type(oauth) != JSON_ARRAY) return "invalid";
+    if (!text_field(request, "command", command, (int)COUNT_OF(command))) return "invalid";
+
+    bool is_guard = w_eq(command, L"stopBlockers");
+    if (!is_guard && (!text_field(request, "storePath", path, MAX_PATH) || !path[0] ||
+        !json_get(request, "oauthEmails", &oauth) || json_type(oauth) != JSON_ARRAY)) return "invalid";
 
     bool occupied;
     HANDLE own_lock = take_exclusive_name(OWN_MUTEX, &occupied);
     if (!own_lock) return "io";
 
     HANDLE legacy_lock = NULL;
-    if (w_eq(command, L"switch")) {
+    if (w_eq(command, L"switch") || is_guard) {
         legacy_lock = take_exclusive_name(LEGACY_MUTEX, &occupied);
         if (!legacy_lock) {
             CloseHandle(own_lock);
@@ -216,17 +241,26 @@ static const char *run_request(JsonVal request, Store *store, LiveInfo *live, Co
         }
     }
 
-    const char *code = error_code(store_open(store, path));
-    if (!code) {
+    const char *code = NULL;
+    if (is_guard) {
+        result->guard_only = true;
         GuardRoots roots = {0};
-        bool roots_ready = !w_eq(command, L"switch") || guard_roots_from_env(&roots);
-        WinEnv win = { CRED_LIVE_TARGET, OWN_VAULT_PREFIX, &roots };
-        SwitchEnv env = {0};
-        cred_env_init(&env, &win);
-        code = execute_command(&env, store, &roots, roots_ready, command, request, oauth, result);
+        bool roots_ready = guard_roots_from_env(&roots);
+        ProcGuardOps ops = { running_blockers, stop_confirmed_blockers };
+        code = stop_blockers_with_ops(&ops, &roots, roots_ready, request, result);
+    } else {
+        code = error_code(store_open(store, path));
         if (!code) {
-            Err status = switch_read_live(&env, store, live);
-            if (status != ERR_OK) code = w_eq(command, L"switch") ? "metadataAfterSwitch" : error_code(status);
+            GuardRoots roots = {0};
+            bool roots_ready = !w_eq(command, L"switch") || guard_roots_from_env(&roots);
+            WinEnv win = { CRED_LIVE_TARGET, OWN_VAULT_PREFIX, &roots };
+            SwitchEnv env = {0};
+            cred_env_init(&env, &win);
+            code = execute_command(&env, store, &roots, roots_ready, command, request, oauth, result);
+            if (!code) {
+                Err status = switch_read_live(&env, store, live);
+                if (status != ERR_OK) code = w_eq(command, L"switch") ? "metadataAfterSwitch" : error_code(status);
+            }
         }
     }
     if (legacy_lock) CloseHandle(legacy_lock);
@@ -345,6 +379,7 @@ int WINAPI wWinMain(HINSTANCE module, HINSTANCE previous, WCHAR *arg, int show) 
     mem_free(request);
     if (out.buf) {
         if (result.code) write_error_json(&out, &result);
+        else if (result.guard_only) OUT_LIT(&out, "{\"ok\":true,\"blockers\":[]}\n");
         else write_success_json(&out, store, &live);
     }
     mem_free(store);

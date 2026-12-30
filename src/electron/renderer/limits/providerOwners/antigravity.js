@@ -83,7 +83,7 @@ function renderAntigravityStatus() {
     getContext: host.getAccountContext, preserveScroll: host.preserveScroll,
     enabled: (account, value) => window.tokenMonitor.antigravity.setAccountEnabled(account.id, value),
     remove: account => window.tokenMonitor.antigravity.removeAccount(account.id),
-    inlineAction: switcher?.inlineAction ? ((account, name) => ['orca', 'opencode', 'pi'].includes(account.source) ? null : switcher.inlineAction(account, name)) : undefined,
+    inlineAction: switcher?.inlineAction ? ((account, name) => ['opencode', 'pi'].includes(account.source) ? null : switcher.inlineAction(account, name)) : undefined,
     detailText: account => ['orca', 'opencode', 'pi'].includes(account.source) ? t(`settings.limits.sources.${account.source}`) : '',
     setTooltip: host.setDetailTooltip && ((element, entries) => host.setDetailTooltip(element, entries, { centered: true })),
     changed: result => { if (result.accounts) state.settings.antigravityManagedAccounts = result.accounts; },
