@@ -80,6 +80,7 @@ function renderCodexAccounts() {
       if (isActiveAccount(account)) return { current: true, label: t('settings.codex.currentAccount') };
       if (account.source === 'remote' || ['opencode', 'pi'].includes(account.source) || !window.tokenMonitor.codex.switchSystemAccount) return null;
       const isOrcaOnly = account.source === 'orca';
+      if (isOrcaOnly && host.isOrcaCliAvailable?.() === false) return null;
       if (!isOrcaOnly && !account.enabled) return null;
       const switchId = isOrcaOnly && account.accountKey ? `orca-codex:${account.accountKey}` : account.id;
       if (!switchId) return null;

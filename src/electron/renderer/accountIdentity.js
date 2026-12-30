@@ -732,6 +732,18 @@
       : record));
   }
 
+  function localHasOrcaCodexAccount(stats, localDeviceId, accountKey) {
+    const key = String(accountKey || '').trim();
+    if (!key) return false;
+    const localProviders = localDeviceLimitsProviders(stats, localDeviceId);
+    if (!Array.isArray(localProviders)) return false;
+    return localProviders.some((row) => (
+      String(row?.provider || '').trim().toLowerCase() === 'codex'
+      && String(row?.sourceDetail || '').trim().toLowerCase() === 'orca'
+      && String(row?.accountKey || '').trim() === key
+    ));
+  }
+
   function localLiveCodexProvider(stats, localDeviceId = '') {
     const localProviders = localDeviceLimitsProviders(stats, localDeviceId);
     const providers = localProviders !== null ? localProviders : (stats?.limits?.providers || []);
@@ -753,6 +765,7 @@
     groupSubscriptionAccountPeers,
     isCodexLiveAccount,
     localDeviceLimitsProviders,
+    localHasOrcaCodexAccount,
     localLiveCodexProvider,
     isEmailName,
     maskEmailAddress,

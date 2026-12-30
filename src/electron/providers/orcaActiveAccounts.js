@@ -193,13 +193,21 @@ function createOrcaActiveAccountsOwner({
 
 function createMatchedOrcaKeysPublisher({ getMatchedKeys, send }) {
   let last = null;
-  return function publish() {
-    const next = getMatchedKeys() || { ...EMPTY_KEYS };
-    if (last && next.codex === last.codex && next.claude === last.claude && next.antigravity === last.antigravity) {
+  return function publish(options = {}) {
+    const raw = getMatchedKeys() || { ...EMPTY_KEYS };
+    const next = {
+      codex: raw.codex || null,
+      claude: raw.claude || null,
+      antigravity: raw.antigravity || null,
+      ...(typeof raw.orcaCliAvailable === 'boolean' ? { orcaCliAvailable: raw.orcaCliAvailable } : {})
+    };
+    const serialized = JSON.stringify(next);
+    if (!options.force && last === serialized) {
       return false;
     }
-    last = { codex: next.codex || null, claude: next.claude || null, antigravity: next.antigravity || null };
-    send({ ...last });
+    const delivered = send({ ...next });
+    if (delivered === false) return false;
+    last = serialized;
     return true;
   };
 }

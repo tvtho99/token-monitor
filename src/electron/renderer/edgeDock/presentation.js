@@ -620,9 +620,10 @@
                 || (!live.accountKey && live.accountEmail && live.accountEmail === account.record.accountEmail)
               ));
       const orcaOnlySwitchId = id === 'codex' && !managed
+        && options.orcaCliAvailable !== false
         && account.record.sourceDetail === 'orca'
         && account.record.accountKey
-        && account.record.source !== 'remote'
+        && accountIdentity?.localHasOrcaCodexAccount?.(options.stats, options.localDeviceId, account.record.accountKey)
         ? `orca-codex:${account.record.accountKey}`
         : '';
       const switchable = (grouped ? !active : true)
@@ -1016,6 +1017,7 @@
           codexSwitchPending: options.codexSwitchPending,
           activeCodexAccountKey: options.activeCodexAccountKey,
           activeClaudeAccountKey: options.activeClaudeAccountKey,
+          orcaCliAvailable: options.orcaCliAvailable,
           activeAgyAccount: options.activeAgyAccount,
           codexResetForecast: options.codexResetForecast
         }));

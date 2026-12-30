@@ -689,30 +689,40 @@ function setAntigravityManagedAccountEnabled(...args) { return antigravityAccoun
 const { createAgySwitcher, runAgySwitcherHelper, dockSwitchPrompt } = require('./providers/antigravity/agySwitcher');
 const { createOrcaActiveAccountsOwner, createMatchedOrcaKeysPublisher } = require('./providers/orcaActiveAccounts');
 const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
-const { readOrcaAccountSnapshot, clearOrcaSnapshotCache } = require('../shared/orcaAccounts');
+const { readOrcaAccountSnapshot, clearOrcaSnapshotCache, findOrcaCliBinary } = require('../shared/orcaAccounts');
 function matchedOrcaActiveKeysForLocal(stats = latestStats) {
-  if (typeof orcaActiveAccountsOwner === 'undefined') return { codex: null, claude: null, antigravity: null };
+  const orcaCliAvailable = typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false;
+  if (typeof orcaActiveAccountsOwner === 'undefined') {
+    return { codex: null, claude: null, antigravity: null, orcaCliAvailable };
+  }
   const localDeviceId = settings?.deviceId || '';
   const device = Array.isArray(stats?.devices)
     ? stats.devices.find(entry => entry?.deviceId === localDeviceId) || (stats.devices.length === 1 ? stats.devices[0] : null)
     : null;
   const localProviders = Array.isArray(device?.limits?.providers)
     ? device.limits.providers
-    : (Array.isArray(stats?.limits?.providers) ? stats.limits.providers : []);
-  return orcaActiveAccountsOwner.getMatchedKeys(localProviders);
+    : (Array.isArray(stats?.devices) ? [] : (Array.isArray(stats?.limits?.providers) ? stats.limits.providers : []));
+  return { ...orcaActiveAccountsOwner.getMatchedKeys(localProviders), orcaCliAvailable };
 }
 
+let lastOrcaActiveWebContents = null;
 const orcaMatchedKeysPublisher = createMatchedOrcaKeysPublisher({
   getMatchedKeys: () => matchedOrcaActiveKeysForLocal(),
   send: keys => {
-    if (mainWindow && !mainWindow.isDestroyed()) {
-      mainWindow.webContents.send('orca:activeAccounts', keys);
-    }
+    if (!mainWindow || mainWindow.isDestroyed()) return false;
+    const wc = mainWindow.webContents;
+    if (!wc || wc.isDestroyed?.() || wc.isLoading?.()) return false;
+    lastOrcaActiveWebContents = wc;
+    wc.send('orca:activeAccounts', keys);
+    return true;
   }
 });
 
-function pushOrcaActiveAccounts() {
-  if (typeof orcaMatchedKeysPublisher === 'function') orcaMatchedKeysPublisher();
+function pushOrcaActiveAccounts(options = {}) {
+  if (typeof orcaMatchedKeysPublisher !== 'function') return false;
+  const wc = mainWindow && !mainWindow.isDestroyed() ? mainWindow.webContents : null;
+  const force = Boolean(options.force || (wc && wc !== lastOrcaActiveWebContents));
+  return orcaMatchedKeysPublisher({ force });
 }
 const orcaActiveAccountsOwner = createOrcaActiveAccountsOwner({
   isEnabled: () => settings?.orcaAccountSyncEnabled !== false,
@@ -4152,6 +4162,9 @@ function sendPush(payload, options = {}) {
   } else {
     deliverStatsPush(delivery);
   }
+  if (payload?.data?.stats && typeof pushOrcaActiveAccounts === 'function') {
+    pushOrcaActiveAccounts();
+  }
   if (payload?.data?.stats) {
     const nextHistoryRevision = statsHistoryRevision(payload.data.stats);
     if (nextHistoryRevision !== previousHistoryRevision && dashboardWindow && !dashboardWindow.isDestroyed()) {
@@ -4993,6 +5006,7 @@ function notchDataFor(visibleStats, cells, buildCells) {
       codexSwitchPending: Boolean(codexPresentationPendingAccountId),
       activeCodexAccountKey: matchedOrcaKeys.codex || undefined,
       activeClaudeAccountKey: matchedOrcaKeys.claude || undefined,
+      orcaCliAvailable: matchedOrcaKeys.orcaCliAvailable,
       localDeviceId: settings.deviceId,
       syncActive: syncProvenanceActive()
     }
@@ -5468,6 +5482,7 @@ function createDockProjection(visibleStats) {
     codexSwitchPending: Boolean(codexPresentationPendingAccountId),
     activeCodexAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).codex) || undefined,
     activeClaudeAccountKey: (typeof matchedOrcaActiveKeysForLocal === 'function' && matchedOrcaActiveKeysForLocal(stats).claude) || undefined,
+    orcaCliAvailable: typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false,
     activeAgyAccount: process.platform === 'win32' && settings?.antigravityQuotaSource !== 'cli' && activeAgyAccount ? activeAgyAccount : undefined,
     limitsEnabled: settings?.limitsEnabled !== false,
     limitProviders: settings?.limitProviders,
@@ -5948,16 +5963,22 @@ const widgetInvites = createWidgetInvites({
 
 function enabledTrayCodexAccounts() {
   const managed = codexAccountsForRenderer().filter((account) => account.enabled !== false);
+  const orcaCliAvailable = typeof findOrcaCliBinary === 'function' ? Boolean(findOrcaCliBinary()) : false;
+  if (!orcaCliAvailable) return sortCodexAccountsForDisplay(managed);
   const localDeviceId = settings?.deviceId || '';
   const device = Array.isArray(latestStats?.devices)
     ? latestStats.devices.find(entry => entry?.deviceId === localDeviceId) || (latestStats.devices.length === 1 ? latestStats.devices[0] : null)
     : null;
   const localProviders = Array.isArray(device?.limits?.providers)
     ? device.limits.providers
-    : (Array.isArray(latestStats?.limits?.providers) ? latestStats.limits.providers : []);
+    : (Array.isArray(latestStats?.devices)
+      ? []
+      : (Array.isArray(latestStats?.limits?.providers)
+        ? latestStats.limits.providers.filter(row => !row?.sourceDeviceId || row.sourceDeviceId === localDeviceId)
+        : []));
   const orcaOnly = [];
   for (const row of localProviders) {
-    if (row?.provider !== 'codex' || row.sourceDetail !== 'orca' || !row.accountKey || row.source === 'remote') continue;
+    if (row?.provider !== 'codex' || row.sourceDetail !== 'orca' || !row.accountKey) continue;
     if (managed.some(entry => entry.accountKey === row.accountKey)) continue;
     if (orcaOnly.some(entry => entry.accountKey === row.accountKey)) continue;
     orcaOnly.push({
