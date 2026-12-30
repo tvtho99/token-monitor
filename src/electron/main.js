@@ -5970,8 +5970,8 @@ function enabledTrayCodexAccounts() {
     orcaOnly.push({
       id: `orca-codex:${row.accountKey}`,
       accountKey: row.accountKey,
-      accountEmail: row.accountEmail || '',
-      accountName: row.accountLabel || row.accountEmail || '',
+      email: row.accountEmail || '',
+      accountName: row.accountName || '',
       enabled: true,
       source: 'orca'
     });
