@@ -222,3 +222,28 @@ test('keeps distinct Orca accounts sharing an email separate and matches by id',
   assert.equal(view.action('switch', sharedA.id)?.dataset.agyId, sharedA.id);
   assert.equal(view.action('switch', sharedB.id), undefined);
 });
+
+test('does not duplicate limit rows that lack an Orca id when identity is unique', async () => {
+  const orcaAlpha = { accountKey: 'key-alpha', id: 'orca-11111111-1111-4111-8111-111111111111', accountDisplayName: 'Alpha', active: true };
+  const orcaBeta = { accountKey: 'key-beta', id: 'orca-22222222-2222-4222-8222-222222222222', accountDisplayName: 'Beta', active: false };
+  const controller = create({
+    document: { createElement: () => ({ dataset: {}, attributes: {}, children: [], append() {}, setAttribute() {}, addEventListener() {} }), getElementById: () => null },
+    t,
+    sameAccount,
+    readStatus: () => ({ ok: true, accounts: [orcaAlpha, orcaBeta] }),
+    switchAccount: () => ({ ok: true, accounts: [orcaAlpha, orcaBeta] }),
+    requestRender() {}
+  });
+  controller.setVisit('antigravity:1', true);
+  await new Promise(resolve => setImmediate(resolve));
+
+  const records = [
+    { provider: 'antigravity', accountKey: 'key-alpha', accountEmail: 'alpha@example.test', status: 'ok', windows: [] }
+  ];
+  controller.addMissingAccounts(records);
+
+  assert.equal(records.length, 2);
+  assert.equal(records[0].status, 'ok');
+  assert.equal(records[1].id, orcaBeta.id);
+  assert.equal(controller.matchAccount(records[0])?.id, orcaAlpha.id);
+});

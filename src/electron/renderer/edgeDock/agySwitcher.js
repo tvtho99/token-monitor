@@ -137,12 +137,19 @@
     return matches.length === 1 ? matches[0] : null;
   }
 
+  function hasUniqueIdentity(account) {
+    return accounts.filter(peer => sameAccount(peer, account)).length === 1;
+  }
+
   function addMissingAccounts(records, hiddenAccounts) {
     const hidden = new Set(hiddenAccounts);
     for (const account of accounts) {
       if (hidden.has(account.accountKey) || account.accountKeyAliases?.some(key => hidden.has(key))) continue;
+      // Limit rows from stats carry accountKey/email but no Orca UUID id.
+      // Match them by identity unless multiple Orca accounts share it.
       const present = account.id
-        ? records.some(record => record.id === account.id)
+        ? records.some(record => record.id === account.id
+          || (hasUniqueIdentity(account) && !record.id && sameAccount(account, record)))
         : records.some(record => sameAccount(account, record));
       if (!present) records.push(account);
     }
