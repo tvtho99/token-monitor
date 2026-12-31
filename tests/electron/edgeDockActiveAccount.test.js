@@ -34,7 +34,7 @@ class FakeElement {
   set className(value) { this.classNames = new Set(String(value).split(/\s+/).filter(Boolean)); }
   append(...nodes) { this.children.push(...nodes.filter(Boolean)); }
   querySelectorAll(selector) {
-    if (selector !== '.limit-account-row') return [];
+    if (selector !== '.limit-account-row') return toNodeList([]);
     const found = [];
     const walk = (node) => {
       for (const child of node.children || []) {
@@ -43,8 +43,21 @@ class FakeElement {
       }
     };
     walk(this);
-    return found;
+    return toNodeList(found);
   }
+}
+
+function toNodeList(items) {
+  const list = {
+    length: items.length,
+    item: (index) => items[index] ?? null,
+    forEach: (callback, thisArg) => items.forEach(callback, thisArg),
+    [Symbol.iterator]: () => items[Symbol.iterator]()
+  };
+  items.forEach((item, index) => {
+    list[index] = item;
+  });
+  return list;
 }
 
 function loadProviderCard({ agySwitcher = null } = {}) {
@@ -104,7 +117,7 @@ function statsFor(providers) {
 }
 
 function activeRowFlags(card) {
-  return card.querySelectorAll('.limit-account-row').map((row) => row.classList.contains('is-active-account'));
+  return [...card.querySelectorAll('.limit-account-row')].map((row) => row.classList.contains('is-active-account'));
 }
 
 test('marks only the active account panel when a card shows 2+ accounts (first, middle, last)', () => {
@@ -227,6 +240,50 @@ test('moves highlight to pending Codex switch target on repaint', () => {
   });
   const card = providerCard(cell, fakeView);
   assert.deepEqual(activeRowFlags(card), [false, true]);
+});
+
+test('marks active row by motion key when group view filters out a record (NodeList)', () => {
+  const { providerCard } = loadProviderCard();
+  const rows = [
+    { provider: 'codex', accountKey: 'cx-1', accountEmail: 'one@example.test', status: 'ok', sourceDetail: 'orca', windows: [{ kind: 'session', usedPercent: 10, windowMinutes: 300 }] },
+    { provider: 'codex', accountKey: 'cx-2', accountEmail: 'two@example.test', status: 'ok', sourceDetail: 'orca', windows: [{ kind: 'session', usedPercent: 20, windowMinutes: 300 }] },
+    { provider: 'codex', accountKey: 'cx-3', accountEmail: 'three@example.test', status: 'ok', sourceDetail: 'orca', windows: [{ kind: 'session', usedPercent: 30, windowMinutes: 300 }] }
+  ];
+  const stats = statsFor(rows);
+  const filteredView = {
+    renderLimitProviderGroup(_provider, _label, records) {
+      const group = new FakeElement('div', 'limit-row limit-row-group');
+      const list = new FakeElement('div', 'limit-account-list');
+      for (const record of records.slice(1)) {
+        const row = new FakeElement('div', 'limit-row limit-account-row');
+        row.dataset.limitMotionKey = limitResetMotionApi.providerKey(record);
+        list.append(row);
+      }
+      group.append(list);
+      return group;
+    },
+    renderLimitProviderSolo: () => new FakeElement('div', 'limit-row')
+  };
+
+  // Active row is drawn among the 2 remaining rows.
+  const [drawnCell] = buildEdgeDockCells(stats, {
+    limitsEnabled: true,
+    limitProviders: 'codex',
+    items: [{ type: 'limit', provider: 'codex' }],
+    localDeviceId: 'local',
+    activeCodexAccountKey: 'cx-3'
+  });
+  assert.deepEqual(activeRowFlags(providerCard(drawnCell, filteredView)), [false, true]);
+
+  // Active row was filtered out (cx-1 dropped).
+  const [filteredOutCell] = buildEdgeDockCells(stats, {
+    limitsEnabled: true,
+    limitProviders: 'codex',
+    items: [{ type: 'limit', provider: 'codex' }],
+    localDeviceId: 'local',
+    activeCodexAccountKey: 'cx-1'
+  });
+  assert.deepEqual(activeRowFlags(providerCard(filteredOutCell, filteredView)), [false, false]);
 });
 
 test('dock.css scopes active account background to edge dock and suppresses adjacent separators', () => {

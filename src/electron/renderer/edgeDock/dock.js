@@ -2038,7 +2038,7 @@ function sessionsContainer(sessions, options = {}) {
 }
 
 function markActiveAccountRow(accounts, records, agy) {
-  const rows = accounts.querySelectorAll('.limit-account-row');
+  const rows = [...accounts.querySelectorAll('.limit-account-row')];
   if (rows.length < 2) return;
   const activeRecords = records.filter((record) => (
     accountSummaries.get(record)?.active === true
