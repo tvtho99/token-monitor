@@ -2037,6 +2037,23 @@ function sessionsContainer(sessions, options = {}) {
   return node;
 }
 
+function markActiveAccountRow(accounts, records, agy) {
+  const rows = accounts.querySelectorAll('.limit-account-row');
+  if (rows.length < 2) return;
+  const activeRecords = records.filter((record) => (
+    accountSummaries.get(record)?.active === true
+    || agy?.matchAccount(record)?.active === true
+  ));
+  if (activeRecords.length !== 1) return;
+  const activeIndex = records.indexOf(activeRecords[0]);
+  if (rows.length === records.length) {
+    rows[activeIndex]?.classList.add('is-active-account');
+    return;
+  }
+  const activeKey = limitResetMotionApi.providerKey(activeRecords[0]);
+  rows.find((row) => row.dataset?.limitMotionKey === activeKey)?.classList.add('is-active-account');
+}
+
 function providerCard(cell, view = limitWindowsView) {
   const card = el('section', 'edge-dock-card');
   const color = limitProviderColor(cell.provider);
@@ -2072,6 +2089,7 @@ function providerCard(cell, view = limitWindowsView) {
     // Limits page's row, so the card keeps its mark and name.
     accounts.append(view.renderLimitProviderSolo(cell.provider, label, { provider: cell.provider, status: 'unavailable', windows: [] }, color));
   }
+  markActiveAccountRow(accounts, records, agy);
   card.append(accounts);
 
   // The rows are the cell's activity reading as well as this card's list, so the
