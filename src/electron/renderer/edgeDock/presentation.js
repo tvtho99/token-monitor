@@ -144,8 +144,14 @@
     const isRetainedTransient = !provider?.stale
       && RETAINED_TRANSIENT_STATUSES.has(provider?.status)
       && Array.isArray(provider?.windows) && provider.windows.length > 0;
-    const readable = isLive || isRetainedTransient;
-    const readableProvider = isRetainedTransient ? { ...provider, status: 'ok' } : provider;
+    const now = Date.now();
+    const recentLocalCodex = provider?.provider === 'codex' && provider.stale
+      && options.localDeviceId && provider.sourceDeviceId === options.localDeviceId
+      && (provider.status === 'ok' || RETAINED_TRANSIENT_STATUSES.has(provider.status))
+      && Date.parse(provider.updatedAt) > now - 10 * 60_000;
+    const readable = isLive || isRetainedTransient || recentLocalCodex;
+    const readableProvider = isRetainedTransient || recentLocalCodex
+      ? { ...provider, status: 'ok', stale: false } : provider;
     const selection = readable ? trayText.compactLimitSelection(groupKey ? {
       ...readableProvider,
       windows: (readableProvider.windows || []).filter((window) => dockItems.antigravityGroupKey(window) === groupKey)
@@ -157,10 +163,11 @@
     // window still has room. The account-wide selection leaves groups independent.
     const exhaustedGroupWindow = groupKey && selection?.secondaryPercent === 0 && selection.primaryPercent !== 0
       ? selection.secondaryWindow : undefined;
-    const headline = pinnedWindowKey
+    let headline = pinnedWindowKey
       ? (chosenWindow && trayText.remainingPercent(chosenWindow, readableProvider) !== null
         ? { window: chosenWindow, remaining: trayText.remainingPercent(chosenWindow, readableProvider) } : null)
       : headlinePick(selection, exhaustedGroupWindow) || (groupKey ? null : balanceOnlyHeadline(readableProvider, options.limitProviderHiddenItems));
+    if (recentLocalCodex && Date.parse(headline?.window?.resetsAt) <= now) headline = null;
     return {
       status: isLive ? 'ok' : (provider?.stale ? 'stale' : 'error'),
       planLabel: String(provider?.planLabel || provider?.accountLabel || ''),

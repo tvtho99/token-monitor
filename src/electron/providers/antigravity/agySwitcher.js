@@ -141,10 +141,7 @@ function createAgySwitcher({
 
   async function handleOrcaSwitch(event, surface, id, uuid) {
     const orca = await readOrca(true);
-    if (!orca) {
-      onLiveAccount(null);
-      return failure('orcaUnavailable');
-    }
+    if (!orca) return failure('orcaUnavailable');
     if (!allowSender(event, surface)) return failure('forbidden');
     const target = orca.accounts.find(account => account.id === id);
     if (!target) return failure('notFound');
@@ -209,10 +206,7 @@ function createAgySwitcher({
 
       const orca = await readOrca(false);
       if (dock && !allowSender(event, surface)) return failure('forbidden');
-      if (!orca) {
-        onLiveAccount(null);
-        return failure('orcaUnavailable');
-      }
+      if (!orca) return failure('orcaUnavailable');
       const liveEmail = publishLiveEmail(orca.activeEmail);
       return formatStatusResponse(orca, liveEmail, currentLinks(), event, surface);
     } catch {
@@ -230,13 +224,10 @@ function createAgySwitcher({
       return;
     }
     return backgroundRead ||= (async () => {
+      // A failed poll says nothing about selection. Clearing it picks the lowest quota.
       try {
         const orca = await readOrca(false);
-        if (!orca) {
-          onLiveAccount(null);
-          return;
-        }
-        publishLiveEmail(orca.activeEmail);
+        if (orca) publishLiveEmail(orca.activeEmail);
       } catch {
         onLiveAccount(null);
       }

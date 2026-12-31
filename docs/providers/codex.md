@@ -119,6 +119,8 @@ Explicitly empty assistant completions without reasoning do not contribute speed
 
 ## Limits sources
 
+Edge Dock can show a dimmed percentage for a stale local Codex reading while the card still says **Stale**. This applies to successful readings and retained windows after transient failures. The percentage expires ten minutes after the reading or at the displayed window's known reset, whichever comes first. Stale readings from other devices stay blank.
+
 The live account normally reads the ChatGPT/Codex backend with the current `auth.json`. The configured `chatgpt_base_url` selects the matching backend path family. Use app-server RPC only for eligible OAuth failures. Each RPC process uses the same isolated CODEX_HOME as its account. Readings report the RPC lane in `sourceDetail` (`app` or `cli`). Reset-credit enrichment remains independent.
 
 For a managed account, RPC output is usable only when the isolated auth snapshot is scoped to that account's selected workspace. Otherwise the explicitly scoped OAuth request must succeed. A transient OAuth failure may use a correctly scoped RPC reading; an unscoped live RPC must never be published under a managed workspace.

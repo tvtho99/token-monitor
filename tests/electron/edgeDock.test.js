@@ -4134,6 +4134,24 @@ test('detail size defaults to the fitted rail and validates its independent cust
   assert.equal(edgeDockBubbleScale({ edgeDockBubbleSize: 'custom', edgeDockBubbleCustomScale: 9 }), 1.5);
 });
 
+test('recent stale local Codex quota stays dimmed until reset or expiry', () => {
+  const ago = minutes => new Date(Date.now() - minutes * 60_000).toISOString();
+  const row = provider('codex', {
+    stale: true, updatedAt: ago(4), sourceDeviceId: 'here',
+    windows: [{ kind: 'session', remainingPercent: 66, resetsAt: ago(-7) }]
+  });
+  const build = overrides => buildEdgeDockCells(
+    { limits: { providers: [{ ...row, ...overrides }] } }, { localDeviceId: 'here' }
+  )[0];
+  assert.equal(build().remainingPercent, 66);
+  assert.equal(build().status, 'stale');
+  assert.equal(build({ status: 'sourceRateLimited' }).remainingPercent, 66);
+  assert.equal(build({ sourceDeviceId: 'away' }).remainingPercent, null);
+  assert.equal(build({ updatedAt: ago(11) }).remainingPercent, null);
+  assert.equal(build({ status: 'unauthorized' }).remainingPercent, null);
+  assert.equal(build({ windows: [{ ...row.windows[0], resetsAt: ago(1) }] }).remainingPercent, null);
+});
+
 test('transient failure with retained windows keeps the dimmed rail reading while preferring live accounts', () => {
   const limitedClaude = provider('claude', {
     status: 'sourceRateLimited',

@@ -158,6 +158,8 @@ A generic `403 PERMISSION_DENIED` may mean that one quota endpoint is unavailabl
 
 The Windows x64 fork switches the native session used by the agy CLI and Antigravity Desktop 2.0 through Orca. Token Monitor lists Antigravity accounts returned by `orca account list --json` and switches them directly with `orca account select --agent antigravity --account <uuid> --json` from both Edge Dock and **Settings → AI Tool Limits → Antigravity → AGY sessions**. No saved session or Google OAuth link is required for switching; linked Google OAuth accounts remain independent for quota reading.
 
+If an Orca poll or status read fails, Edge Dock keeps the last confirmed account for quota display until the next successful read. An account change made outside Token Monitor during an outage can take that long to appear.
+
 Token Monitor does not scan or close running `agy` or `Antigravity` processes. Orca handles running sessions according to its own `antigravityAccountSwitchRunningSessions` setting. Existing sessions keep their account until restarted, and if an older process later changes the login back, the active marker simply follows Orca on the next poll without error or automatic re-switch. When Orca's CLI is not installed, the Antigravity switcher panel stays hidden; when installed but stopped, it displays a message with **Refresh**.
 
 Run the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`.
