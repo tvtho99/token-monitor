@@ -577,13 +577,15 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
   scrollbar-width: none;
 }
 .edge-dock-accounts::-webkit-scrollbar { display: none; }
-/* Distinct quiet flat tint for the active account panel when 2+ accounts are shown.
+/* Flat tint for the active account panel when 2+ accounts are shown. The hairline
+   ring carries the edge on near-black surfaces, where the fill alone disappears.
    The container's matching bleed keeps content aligned with sibling rows without clipping. */
 .edge-dock-accounts .limit-account-row.is-active-account {
   margin-inline: -8px;
   padding: 8px;
   border-radius: 8px;
-  background: rgba(var(--overlay-rgb), 0.07);
+  background: rgba(var(--overlay-rgb), 0.13);
+  box-shadow: inset 0 0 0 1px rgba(var(--overlay-rgb), 0.26);
 }
 .edge-dock-accounts .limit-account-row.is-active-account + .limit-account-row {
   margin-top: 8px;
