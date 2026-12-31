@@ -570,11 +570,33 @@ html.edge-dock-reduced-motion .edge-dock-refresh[data-state="busy"] .edge-dock-r
   gap: 10px;
   min-height: 0;
   flex: 1 1 auto;
+  margin-inline: -8px;
+  padding-inline: 8px;
   overflow-y: auto;
   overscroll-behavior: contain;
   scrollbar-width: none;
 }
 .edge-dock-accounts::-webkit-scrollbar { display: none; }
+/* Distinct quiet flat tint for the active account panel when 2+ accounts are shown.
+   The container's matching bleed keeps content aligned with sibling rows without clipping. */
+.edge-dock-accounts .limit-account-row.is-active-account {
+  margin-inline: -8px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(var(--overlay-rgb), 0.07);
+}
+.edge-dock-accounts .limit-account-row.is-active-account + .limit-account-row {
+  margin-top: 8px;
+  padding-top: 0;
+}
+.edge-dock-accounts .limit-account-row + .limit-account-row.is-active-account {
+  margin-top: 8px;
+  padding-top: 8px;
+}
+.edge-dock-accounts .limit-account-row.is-active-account::before,
+.edge-dock-accounts .limit-account-row.is-active-account + .limit-account-row::before {
+  display: none;
+}
 /* A provider row carries the Limits page's own bottom rule and the space under
    it, both of which are the *inter-card* separator there: the panel goes on below
    the row, so the rule marks where the next card starts and the padding is the
