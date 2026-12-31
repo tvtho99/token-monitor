@@ -134,7 +134,24 @@ test('returns orcaNotInstalled without reading CLI and orcaUnavailable when stop
   const liveAccounts = [];
   const stopped = setup({ readOrcaAccounts: async () => null, onLiveAccount: account => liveAccounts.push(account) });
   assert.deepEqual(await stopped(event, 'status'), { ok: false, code: 'orcaUnavailable' });
-  assert.equal(liveAccounts.at(-1), null);
+  assert.deepEqual(liveAccounts, []);
+});
+
+test('Orca poll and status failures keep the last confirmed dock account until recovery', async () => {
+  let snapshot = orcaSnapshot();
+  const live = [];
+  const run = setup({
+    readOrcaAccounts: async () => snapshot,
+    onLiveAccount: account => live.push(account?.accountEmail)
+  });
+  await run.readLiveAccount();
+  snapshot = null;
+  await run.readLiveAccount();
+  assert.equal((await run(event, 'status')).code, 'orcaUnavailable');
+  assert.deepEqual(live, ['a@example.test']);
+  snapshot = orcaSnapshot({ activeAccountId: ORCA_UUID_B });
+  await run.readLiveAccount();
+  assert.equal(live.at(-1), 'b@example.test');
 });
 
 test('handles CLI error, timeout re-read, verification mismatch, and non-timeout live re-read', async () => {
