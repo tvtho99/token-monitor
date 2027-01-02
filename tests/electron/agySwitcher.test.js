@@ -274,3 +274,166 @@ test('matches active account by Orca id when two accounts share an email and dis
   ]);
   assert.notEqual(dockStatus.accounts[0].accountDisplayName, dockStatus.accounts[1].accountDisplayName);
 });
+
+test('Orca success and timeout recovery both require the Windows login to match', async () => {
+  for (const surface of ['settings', 'dock']) {
+    const published = [];
+    const refreshes = [];
+    let nativeEmail = 'a@example.test';
+    let selected = false;
+    const run = setup({
+      readOrcaAccounts: async () => orcaSnapshot({ activeAccountId: selected ? ORCA_UUID_B : ORCA_UUID_A }),
+      selectOrcaAccount: async () => {
+        selected = true;
+        return surface === 'dock' ? { ok: false, timedOut: true } : { ok: true };
+      },
+      runLocal: async () => ({ ok: true, accounts: [], liveEmail: nativeEmail }),
+      queueLimitInvalidation: async scope => refreshes.push(scope),
+      onLiveAccount: account => published.push(account?.accountEmail)
+    });
+    const switchToB = () => run(event, 'switch', { id: ORCA_ID_B }, surface);
+    assert.deepEqual(await switchToB(), { ok: false, code: 'orcaVerifyFailed' });
+    assert.deepEqual(published, ['a@example.test']);
+    nativeEmail = null;
+    assert.equal((await switchToB()).ok, false);
+    assert.equal(published.includes('b@example.test'), false);
+    assert.deepEqual(refreshes, []);
+    nativeEmail = 'B@example.test';
+    const confirmed = await switchToB();
+    assert.equal(confirmed.ok, true);
+    assert.deepEqual(refreshes, [{ provider: 'antigravity' }]);
+    assert.equal(published.at(-1), 'b@example.test');
+    if (surface === 'dock') assert.equal(confirmed.accounts.find(row => row.active).id, ORCA_ID_B);
+    else assert.equal(confirmed.liveEmail, 'b@example.test');
+  }
+});
+
+test('manual refresh and offline switches request all quotas, unlike status and polling', async () => {
+  const target = { id: 'linked', accountKey: 'managed-key', accountEmail: 'a@example.test' };
+  const refreshes = [];
+  const run = setup({
+    readOrcaAccounts: async () => null,
+    oauthAccounts: () => [target, { accountEmail: 'b@example.test', id: 'other' }],
+    queueLimitInvalidation: async (scope, reason) => {
+      refreshes.push({ scope, reason });
+      throw new Error('quota offline');
+    },
+    runLocal: async () => ({
+      ok: true, liveEmail: target.accountEmail, accounts: [{ id: ORCA_UUID_A, email: target.accountEmail }]
+    })
+  });
+  await run.readLiveAccount();
+  const status = await run(event, 'status');
+  assert.deepEqual(refreshes, []);
+  await run(event, 'status', { refreshQuotas: true });
+  assert.deepEqual(refreshes.shift(), { scope: { provider: 'antigravity' }, reason: 'manual' });
+  for (const surface of ['settings', 'dock']) {
+    const result = await run(event, 'switch', { id: status.accounts[0].id }, surface);
+    assert.equal(result.ok, true);
+    assert.deepEqual(refreshes.shift(), {
+      scope: { provider: 'antigravity' },
+      reason: 'system-account-switch'
+    });
+  }
+  assert.deepEqual(refreshes, []);
+});
+
+test('local sessions switch without Orca and never expose native fields', async () => {
+  const calls = [];
+  const run = setup({
+    isInstalled: () => false,
+    runLocal: async request => {
+      calls.push(request.command);
+      return { ok: true, accounts: [{ id: ORCA_UUID_A, email: 'a@example.test', secret: 'private' }],
+        liveEmail: request.command === 'switch' ? 'a@example.test' : null };
+    }
+  });
+  const status = await run(event, 'status');
+  assert.equal(status.ok, true);
+  assert.deepEqual(status.accounts, [{ id: 'local-' + ORCA_UUID_A, email: 'a@example.test', label: 'a@example.test', source: 'local' }]);
+  const dock = await run(event, 'switch', { id: status.accounts[0].id }, 'dock');
+  assert.equal(dock.accounts[0].active, true);
+  assert.equal(JSON.stringify(dock).includes('private'), false);
+  assert.deepEqual(calls, ['status', 'switch']);
+});
+
+test('an offline switch refreshes both active and inactive quotas even after a failed Auto probe', async t => {
+  const { createLimitsRuntime } = require('../../src/shared/limits/runtime');
+  const { daily } = require('../fixtures/antigravityQuotaSummaryArgon.json');
+  const accounts = ['a', 'b'].map(id => ({
+    id, accountEmail: id + '@example.test', accountKey: accountKey(id + '@example.test'),
+    credentials: { accessToken: 'fixture-' + id, projectId: 'fixture' }
+  }));
+  let requests = 0;
+  const summary = structuredClone(daily);
+  const weekly = summary.groups[0].buckets.find(bucket => bucket.bucketId === 'gemini-weekly');
+  weekly.remainingFraction = 0.83;
+  const runtime = createLimitsRuntime({
+    limitProviders: ['antigravity'], antigravityQuotaSource: 'auto',
+    antigravityManagedAccounts: accounts, orcaAccountSyncEnabled: false
+  }, {
+    autoStart: false, autoRetry: false, antigravityProbe: async () => null,
+    fetch: async url => {
+      if (url.endsWith(':loadCodeAssist')) return Response.json({});
+      assert.ok(url.endsWith(':retrieveUserQuotaSummary'));
+      requests++;
+      return Response.json(summary);
+    }
+  });
+  t.after(() => runtime.stop());
+  await runtime.refresh({ provider: 'antigravity' }, 'manual');
+  assert.equal(requests, 2);
+  weekly.remainingFraction = 0.37;
+  let pending;
+  const run = setup({
+    isInstalled: () => false, oauthAccounts: () => accounts,
+    runLocal: async () => ({ ok: true, liveEmail: accounts[1].accountEmail,
+      accounts: [{ id: ORCA_UUID_B, email: accounts[1].accountEmail }] }),
+    queueLimitInvalidation: (scope, reason) => (pending = runtime.refresh(scope, reason))
+  });
+  assert.equal((await run(event, 'switch', { id: 'local-' + ORCA_UUID_B }, 'dock')).ok, true);
+  await pending;
+  assert.equal(requests, 4);
+  for (const account of accounts) {
+    const row = runtime.getSnapshot().providers.find(entry => entry.accountKey === account.accountKey);
+    assert.ok(row.windows.some(window => window.remainingPercent === 37));
+  }
+});
+
+test('offline capture uses only the linked live email and rejects dock management', async () => {
+  const requests = [];
+  const run = setup({
+    readOrcaAccounts: async () => null,
+    oauthAccounts: () => [{ accountEmail: 'a@example.test' }, { accountEmail: 'b@example.test' }],
+    runLocal: async request => {
+      requests.push(request);
+      return { ok: true, accounts: [], liveEmail: 'a@example.test' };
+    }
+  });
+  assert.equal((await run(event, 'capture', {}, 'dock')).code, 'invalid');
+  assert.equal((await run(event, 'remove', { id: 'local-' + ORCA_UUID_A }, 'dock')).code, 'invalid');
+  assert.equal((await run(event, 'switch', { id: 'local-invalid' })).code, 'invalid');
+  assert.equal((await run(event, 'capture', { email: 'unknown@example.test' })).code, 'oauthRequired');
+  assert.equal(requests.length, 0);
+  assert.equal((await run(event, 'capture', { email: 'A@example.test', storePath: 'ignored' })).ok, true);
+  assert.deepEqual(requests[0], { command: 'capture', id: undefined, oauthEmails: ['a@example.test'] });
+});
+
+test('Orca rows and local backups share one switch action and use the native live login', async () => {
+  let online = true;
+  const run = setup({
+    readOrcaAccounts: async () => online ? orcaSnapshot() : null,
+    runLocal: async () => ({ ok: true, accounts: [{ id: ORCA_UUID_B, email: 'b@example.test' }], liveEmail: 'b@example.test' })
+  });
+  const status = await run(event, 'status');
+  assert.equal(status.accounts.length, 2);
+  assert.equal(status.accounts[1].id, ORCA_ID_B);
+  assert.equal(status.saved[0].id, 'local-' + ORCA_UUID_B);
+  assert.equal(status.liveEmail, 'b@example.test');
+  assert.equal(status.activeAccountId, null);
+  online = false;
+  const offline = await run(event, 'status', {}, 'dock');
+  assert.equal(offline.accounts.length, 1);
+  assert.equal(offline.accounts[0].source, 'local');
+  assert.equal(offline.accounts[0].active, true);
+});

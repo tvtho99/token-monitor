@@ -8,6 +8,8 @@
 })(typeof window !== 'undefined' ? window : null, function agySwitcherApi(identity) {
   const emailKey = value => String(value || '').trim().toLowerCase();
   const errors = new Set([
+    'legacyRunning', 'pendingBackup', 'metadataAfterSwitch', 'badCredential', 'oauthRequired',
+    'duplicate', 'full', 'io', 'credential', 'ownershipRequired', 'restored', 'recoveryFailed',
     'unavailable', 'notFound', 'invalid', 'orcaNotInstalled',
     'orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout', 'orcaVerifyFailed', 'busy'
   ]);
@@ -32,7 +34,9 @@
     title.id = 'agySwitcherTitle';
     container.setAttribute('aria-labelledby', title.id);
     const actions = make('div', 'settings-actions');
-    const refreshButton = button('refresh', () => refresh());
+    const refreshButton = button('refresh', () => refresh(true));
+    const save = button('capture', () => operate('capture', { email: state.liveEmail }));
+    const help = make('p', 'settings-note');
     actions.append(refreshButton);
 
     const current = make('p', 'settings-note');
@@ -41,7 +45,7 @@
     const error = make('p', 'settings-note error');
     error.setAttribute('role', 'alert');
     const list = make('ul', 'managed-account-list agy-session-list');
-    container.append(title, current, actions, notice, error, list);
+    container.append(title, current, actions, help, notice, error, list);
     container.hidden = false;
 
     let state = null;
@@ -77,6 +81,13 @@
       title.textContent = tr('title');
       refreshButton.textContent = t('settings.common.refresh');
       refreshButton.disabled = Boolean(pending);
+      help.hidden = !state?.saved;
+      help.textContent = state?.saved ? tr('captureHelp') : '';
+      if (state?.saved) {
+        save.textContent = tr('capture');
+        save.disabled = Boolean(pending || !liveKey() || state.saved.some(row => row.email === liveKey()));
+        if (!save.isConnected) actions.append(save);
+      } else save.remove();
       container.setAttribute('aria-busy', String(Boolean(pending)));
 
       current.textContent = state?.liveEmail
@@ -91,7 +102,7 @@
       const accounts = state?.accounts || [];
       const active = activeId() || liveKey();
       const pendingRows = Boolean(pending);
-      const signature = JSON.stringify([accounts, active, pendingRows, getLocale(), getSettings()?.maskLimitAccountEmails]);
+      const signature = JSON.stringify([accounts, state?.saved, active, pendingRows, getLocale(), getSettings()?.maskLimitAccountEmails]);
       if (signature !== rowSignature) {
         const focused = document.activeElement;
         rowSignature = signature;
@@ -108,21 +119,40 @@
       const name = make('strong', 'agy-session-name', mask(account.label) || mask(account.email));
       const meta = [
         mask(account.label) !== mask(account.email) ? mask(account.email) : '',
-        t('settings.limits.sources.orca'),
+        account.source === 'local' ? 'Token Monitor' : t('settings.limits.sources.orca'),
         isActiveAccount(account) ? tr('active') : ''
       ];
       const detail = make('p', 'settings-note', meta.filter(Boolean).join(' · '));
+      const controls = make('div', 'settings-actions');
+      row.append(name, detail);
       if (!isActiveAccount(account)) {
-        const controls = make('div', 'settings-actions');
         const switchBtn = button('switch', () => switchTo(account), account.id);
         switchBtn.textContent = tr('switchShort');
         switchBtn.disabled = disabled;
         switchBtn.setAttribute('aria-label', tr('rowAction', { action: switchBtn.textContent, name: name.textContent }));
         controls.append(switchBtn);
-        row.append(name, detail, controls);
-      } else {
-        row.append(name, detail);
       }
+      const saved = state.saved?.find(entry => entry.email === account.email);
+      if (saved) {
+        const remove = button('remove', () => {
+          const prompt = make('p', 'settings-note', tr('removeDescription', { name: mask(saved.email) }));
+          const confirm = button('confirmRemove', () => operate('remove', { id: saved.id }));
+          confirm.textContent = tr('remove');
+          const cancel = button('cancel', () => {
+            controls.replaceChildren(...previous);
+            remove.focus();
+          });
+          cancel.textContent = t('settings.common.cancel');
+          const previous = Array.from(controls.children);
+          controls.replaceChildren(prompt, cancel, confirm);
+          cancel.focus();
+        }, saved.id);
+        remove.textContent = tr('remove');
+        remove.disabled = disabled;
+        remove.setAttribute('aria-label', tr('rowAction', { action: remove.textContent, name: name.textContent }));
+        controls.append(remove);
+      }
+      if (controls.children.length) row.append(controls);
       return row;
     }
 
@@ -131,16 +161,17 @@
       catch { return { ok: false }; }
     }
 
-    async function refresh() {
+    async function refresh(refreshQuotas = false) {
       if (!isVisible()) return;
       if (pending) {
         refreshQueued = true;
         return;
       }
+      noticeKey = '';
       pending = 'status';
       render();
       onChange();
-      const result = await request('status', {});
+      const result = await request('status', refreshQuotas ? { refreshQuotas: true } : {});
       if (result.ok) {
         container.hidden = false;
         errorKey = '';
@@ -180,7 +211,7 @@
       const result = await request(command, input);
       if (result.ok) {
         state = result;
-        noticeKey = command === 'switch' ? 'switched' : '';
+        noticeKey = command === 'switch' ? 'switched' : command === 'capture' ? 'captureSaved' : '';
       } else if (result.code === 'orcaNotInstalled') {
         container.hidden = true;
         state = null;

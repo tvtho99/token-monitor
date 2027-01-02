@@ -11,7 +11,7 @@ const { createCredentialCommands, providerSelectionIncluding } = require('./cred
 const { replayPresentation } = require('./accountPresentationSync');
 const { accountForm, normalizeAccountField } = require('./accountSettings');
 const { limitProviderEntry } = require('../../shared/limits/registry');
-const { orderAccountRows, defaultIdentityKey, accountSlotKey, normalizeAccountSlots, defaultAccountValues, accountCredentialKey, accountValuesFingerprint } = require('../../shared/limits/accountSlots');
+const { orderAccountRows, defaultIdentityKey, accountSlotKey, accountSlotLimit, normalizeAccountSlots, defaultAccountValues, accountCredentialKey, accountValuesFingerprint } = require('../../shared/limits/accountSlots');
 
 // All secret/identity writes share one lane. Refresh notification is outside the
 // transaction: a refresh may itself enqueue a resolved identity.
@@ -533,7 +533,7 @@ function createAccountSlotService({ getSettings, write, onChanged, onPresentatio
       if (!entry?.accountSlotOwner) throw new Error('Unsupported account owner');
       const plan = await produce(slots(entry));
       const next = Array.isArray(plan) ? plan : plan.slots;
-      if (next.length > 21) throw new Error('Account slot limit');
+      if (next.length > accountSlotLimit(entry.id)) throw new Error('Account slot limit');
       const normalized = normalizeAccountSlots(entry, next);
       if (normalized.length !== next.length) throw new Error('Invalid account slot transaction');
       const patch = { ...(typeof preferences === 'function' ? preferences() : preferences), [accountSlotKey(entry)]: normalized };

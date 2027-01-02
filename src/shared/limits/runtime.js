@@ -323,9 +323,13 @@ function createLimitsRuntime(initialOptions = {}, deps = {}) {
       return;
     }
     lane.retryAttempt += 1;
+    // An offline account must not stretch the refresh interval for healthy Antigravity accounts.
+    const partialAntigravity = lane.provider === 'antigravity' && !error
+      && rawRows.some(row => row.status === 'ok')
+      && !rawRows.some(row => row.status === 'rateLimited' || row.status === 'sourceRateLimited');
     const delayMs = computeRetryDelayMs(lane.retryAttempt, {
       baseMs: retryBaseMs,
-      maxMs: retryMaxMs,
+      maxMs: partialAntigravity ? Math.min(retryMaxMs, refreshMs) : retryMaxMs,
       random,
       retryAfterMs
     });

@@ -156,11 +156,15 @@ A generic `403 PERMISSION_DENIED` may mean that one quota endpoint is unavailabl
 
 ### Windows account switching in the fork
 
-The Windows x64 fork switches the native session used by the agy CLI and Antigravity Desktop 2.0 through Orca. Token Monitor lists Antigravity accounts returned by `orca account list --json` and switches them directly with `orca account select --agent antigravity --account <uuid> --json` from both Edge Dock and **Settings → AI Tool Limits → Antigravity → AGY sessions**. No saved session or Google OAuth link is required for switching; linked Google OAuth accounts remain independent for quota reading.
+On Windows x64, **Settings → AI Tool Limits → Antigravity → AGY sessions** and Edge Dock can switch the unified session shared by agy and Antigravity Desktop 2.0. When Orca is running, Token Monitor lists its accounts and uses `orca account select` for those rows. These rows do not require a Google OAuth link.
 
-If an Orca poll or status read fails, Edge Dock keeps the last confirmed account for quota display until the next successful read. An account change made outside Token Monitor during an outage can take that long to appear.
+To switch with Orca closed or uninstalled, set **Connection** to **Auto** or **Linked accounts only** and link the corresponding Google OAuth account in Token Monitor. Sign in to that account through agy or Antigravity Desktop, refresh AGY sessions and choose **Save current session**. Repeat once for each account. Only explicitly saved sessions are available offline. **Remove saved session** leaves the live login and Orca account intact.
 
-Token Monitor does not scan or close running `agy` or `Antigravity` processes. Orca handles running sessions according to its own `antigravityAccountSwitchRunningSessions` setting. Existing sessions keep their account until restarted, and if an older process later changes the login back, the active marker simply follows Orca on the next poll without error or automatic re-switch. When Orca's CLI is not installed, the Antigravity switcher panel stays hidden; when installed but stopped, it displays a message with **Refresh**.
+Token Monitor keeps local session contents in Windows Credential Manager and account metadata in `agy-unified-accounts.json` under user data. It does not import Orca's private store. Local switching verifies the written session and attempts to restore the original on failure. Existing processes are left running and can keep their old account until restarted. A process that writes back an old login may change the active account again.
+
+After a verified switch or a click on **AGY sessions → Refresh**, Token Monitor requests quota for the full Antigravity list in the background. **Auto** and **Linked accounts only** query every enabled Google account, including inactive accounts. No session switch is required for periodic refreshes. **CLI only** keeps its existing source restrictions.
+
+An Orca-only account depends on the timestamp of Orca's last reading. To refresh it independently, link that Google account in Token Monitor. Saving an AGY session alone does not authorize quota requests. When only some accounts are unavailable, the normal retry delay is capped at the configured interval. Rate limits and server-requested delays still apply.
 
 Run the isolated UI smoke test with `node node_modules/electron/cli.js scripts/test-agy-switcher-ui.cjs`.
 

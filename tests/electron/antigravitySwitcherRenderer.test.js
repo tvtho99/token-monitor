@@ -74,6 +74,7 @@ test('shows user-facing error when Orca is unavailable and hides panel when not 
 
   mode = 'notInstalled';
   await h.action('refresh').click();
+  assert.deepEqual(h.calls.at(-1), ['status', { refreshQuotas: true }]);
   assert.equal(h.container.hidden, true);
 });
 
@@ -88,4 +89,21 @@ test('uses activeAccountId when two Orca accounts share an email and avoids ambi
   assert.equal(h.switcher.inlineAction({ accountEmail: 'shared@example.test' }, 'Shared'), null);
   assert.equal(h.switcher.inlineAction({ id: sharedA.id, accountEmail: 'shared@example.test' }, 'Shared A').label, 'Switch account');
   assert.equal(h.switcher.inlineAction({ id: sharedB.id, accountEmail: 'shared@example.test' }, 'Shared B').current, true);
+});
+
+test('a local session can be saved from Settings and removed with confirmation', async () => {
+  const saved = { id: 'local-11111111-1111-4111-8111-111111111111', email: orcaA.email };
+  const h = harness(command => ({
+    ...ok(command === 'capture' ? [{ ...saved, source: 'local' }] : [], saved.email),
+    saved: command === 'capture' ? [saved] : []
+  }));
+  await h.show();
+  h.action('capture').click();
+  await flush();
+  assert.equal(h.calls.at(-1)[0], 'capture');
+  h.action('remove').click();
+  assert.equal(h.calls.at(-1)[0], 'capture');
+  h.action('confirmRemove').click();
+  await flush();
+  assert.deepEqual(h.calls.at(-1), ['remove', { id: saved.id }]);
 });

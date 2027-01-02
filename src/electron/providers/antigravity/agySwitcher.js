@@ -1,11 +1,13 @@
 'use strict';
 
+const { spawn } = require('node:child_process');
+const path = require('node:path');
 const { accountKey } = require('../../../shared/providers/antigravity/oauth');
 const { clearOrcaSnapshotCache, findOrcaCliBinary, selectOrcaAccount: sharedSelectOrcaAccount } = require('../../../shared/orcaAccounts');
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const ORCA_ID_PREFIX = 'orca-';
-const COMMANDS = new Set(['status', 'switch']);
+const COMMANDS = new Set(['status', 'switch', 'capture', 'remove']);
 const ORCA_ERRORS = new Set(['orcaNotInstalled', 'orcaUnavailable', 'orcaSwitchFailed', 'orcaTimeout', 'orcaVerifyFailed']);
 
 function boundedText(value, limit) {
@@ -51,8 +53,23 @@ function parseOrcaAntigravity(raw) {
   return { accounts, activeAccountId, activeEmail };
 }
 
-function orcaAccountsForRenderer(orca) {
-  return orca.accounts.map(({ id, email }) => ({ id, email, label: email, source: 'orca' }));
+function withLocalSessions(orca, local) {
+  if (!local?.ok || !Array.isArray(local.accounts)) return orca;
+  const accounts = [...(orca?.accounts || [])];
+  const saved = [];
+  for (const row of local.accounts) {
+    const email = normalizedEmail(row.email);
+    if (typeof row.id !== 'string' || !UUID.test(row.id) || !email.includes('@')) continue;
+    const id = 'local-' + row.id;
+    saved.push({ id, email });
+    if (!accounts.some(entry => entry.email === email)) accounts.push({ id, email, source: 'local' });
+  }
+  const liveEmail = normalizedEmail(local.liveEmail);
+  return {
+    accounts, saved,
+    activeEmail: liveEmail || orca?.activeEmail || null,
+    activeAccountId: liveEmail && liveEmail !== orca?.activeEmail ? null : orca?.activeAccountId || null
+  };
 }
 
 function isOrcaActiveTarget(after, uuid, targetEmail) {
@@ -68,7 +85,9 @@ function failure(code) {
 function createAgySwitcher({
   platform = process.platform,
   allowSender,
+  runLocal,
   oauthAccounts = () => [],
+  queueLimitInvalidation,
   dockAccountLabel = account => account.accountEmail,
   onLiveAccount = () => {},
   readOrcaAccounts = () => Promise.resolve(null),
@@ -119,7 +138,7 @@ function createAgySwitcher({
         ...(matched?.accountKey && matched.accountKey !== canonicalKey ? { accountKeyAliases: [canonicalKey] } : {}),
         accountDisplayName: dockAccountLabel(peers[index], peers, index),
         id: entry.id,
-        source: 'orca',
+        source: entry.source || 'orca',
         active: isActive
       };
     });
@@ -130,13 +149,39 @@ function createAgySwitcher({
     if (surface !== 'dock') {
       return {
         ok: true,
-        accounts: orcaAccountsForRenderer(orca),
+        accounts: orca.accounts.map(({ id, email, source }) => ({ id, email, label: email, source: source || 'orca' })),
+        ...(orca.saved ? { saved: orca.saved } : {}),
         liveEmail,
         activeAccountId: orca.activeAccountId ? ORCA_ID_PREFIX + orca.activeAccountId : null
       };
     }
     if (!allowSender(event, surface)) return { ok: true, accounts: [] };
     return projectDockResponse(orca, linked, liveEmail);
+  }
+
+  async function localRequest(command, id, email) {
+    if (!runLocal) return null;
+    try {
+      let oauthEmails = [];
+      if (command === 'capture') {
+        const expected = normalizedEmail(email);
+        if (!expected || !currentLinks().has(expected)) return failure('oauthRequired');
+        oauthEmails = [expected];
+      } else if (command === 'switch') {
+        oauthEmails = [...currentLinks().keys()];
+      }
+      return await runLocal({ command, id, oauthEmails });
+    } catch {
+      return failure('unavailable');
+    }
+  }
+
+  async function refreshQuotas(reason) {
+    try {
+      await queueLimitInvalidation?.({ provider: 'antigravity' }, reason);
+    } catch {
+      console.warn('[antigravity] Quota refresh failed');
+    }
   }
 
   async function handleOrcaSwitch(event, surface, id, uuid) {
@@ -161,18 +206,22 @@ function createAgySwitcher({
       const code = selectResult?.timedOut ? 'orcaTimeout' : (ORCA_ERRORS.has(selectResult?.code) ? selectResult.code : 'orcaSwitchFailed');
       return failure(code);
     }
-    const liveEmail = publishLiveEmail(after.activeEmail);
+    const local = await localRequest('status');
+    // Orca can confirm its selection before Windows has switched the live session.
+    const nativeEmail = local?.ok ? local.liveEmail : null;
+    const liveEmail = publishLiveEmail(runLocal ? nativeEmail : after.activeEmail);
     const activeMatched = isOrcaActiveTarget(after, uuid, target.email);
-    if (selectResult?.ok !== true) {
-      if (selectResult?.timedOut && activeMatched) {
-        return formatStatusResponse(after, liveEmail, currentLinks(), event, surface);
-      }
+    if (selectResult?.ok !== true && !(selectResult?.timedOut && activeMatched)) {
       const code = selectResult?.timedOut ? 'orcaTimeout' : (ORCA_ERRORS.has(selectResult?.code) ? selectResult.code : 'orcaSwitchFailed');
       return failure(code);
     }
-    if (!activeMatched) return failure('orcaVerifyFailed');
+    if (!activeMatched || liveEmail !== target.email) return failure('orcaVerifyFailed');
 
-    return formatStatusResponse(after, liveEmail, currentLinks(), event, surface);
+    const state = withLocalSessions(after, local);
+    const linked = currentLinks();
+    void refreshQuotas('system-account-switch');
+    if (!allowSender(event, surface)) return failure('forbidden');
+    return formatStatusResponse(state, liveEmail, linked, event, surface);
   }
 
   async function run(event, command, input = {}, surface = 'settings') {
@@ -186,29 +235,54 @@ function createAgySwitcher({
     }
     if (busy) return failure('busy');
 
-    let orcaId = null;
-    let orcaUuid = null;
-    if (command === 'switch') {
-      orcaUuid = parseOrcaUuid(input.id);
-      if (!orcaUuid) return failure('invalid');
-      orcaId = ORCA_ID_PREFIX + orcaUuid;
+    const localId = typeof input.id === 'string' && input.id.startsWith('local-') ? input.id.slice(6) : '';
+    const uuid = command === 'switch' && parseOrcaUuid(input.id);
+    if ((command === 'switch' && !uuid) || command === 'remove') {
+      if (!runLocal || !UUID.test(localId)) return failure('invalid');
+    }
+    if (command === 'capture' || command === 'remove') {
+      if (dock || !runLocal) return failure('invalid');
     }
 
     busy = true;
     try {
-      if (!isInstalled()) {
-        onLiveAccount(null);
-        return failure('orcaNotInstalled');
+      if (!dock && command === 'status' && input.refreshQuotas === true) {
+        clearOrcaCache();
+        void refreshQuotas('manual');
       }
+      const installed = isInstalled();
+      if (uuid) {
+        if (!installed) return failure('orcaNotInstalled');
+        return await handleOrcaSwitch(event, surface, ORCA_ID_PREFIX + uuid, uuid);
+      }
+      const orca = installed ? await readOrca(command !== 'status') : null;
+      if (!allowSender(event, surface)) return failure('forbidden');
+      if (command === 'switch' && orca) {
+        // Orca may have restarted since the offline list was displayed.
+        const local = await localRequest('status');
+        const target = local?.accounts?.find(row => row.id === localId);
+        if (!target || !allowSender(event, surface)) return failure('notFound');
+        const matches = orca.accounts.filter(entry => entry.email === normalizedEmail(target.email));
+        if (matches.length > 1) return failure('invalid');
+        if (matches.length) return await handleOrcaSwitch(event, surface, matches[0].id, matches[0].uuid);
+      }
+      const local = await localRequest(command, localId || undefined, input.email);
+      if (!allowSender(event, surface)) return failure('forbidden');
+      if (local && !local.ok && (!orca || command !== 'status')) {
+        return failure(local.code === 'switchFailed' ? (local.rolledBack ? 'restored' : 'recoveryFailed') : local.code);
+      }
+      const state = withLocalSessions(orca, local);
+      if (!state) {
+        if (!installed) onLiveAccount(null);
+        return failure(installed ? 'orcaUnavailable' : 'orcaNotInstalled');
+      }
+      const liveEmail = publishLiveEmail(state.activeEmail);
+      const linked = currentLinks();
       if (command === 'switch') {
-        return await handleOrcaSwitch(event, surface, orcaId, orcaUuid);
+        clearOrcaCache();
+        void refreshQuotas('system-account-switch');
       }
-
-      const orca = await readOrca(false);
-      if (dock && !allowSender(event, surface)) return failure('forbidden');
-      if (!orca) return failure('orcaUnavailable');
-      const liveEmail = publishLiveEmail(orca.activeEmail);
-      return formatStatusResponse(orca, liveEmail, currentLinks(), event, surface);
+      return formatStatusResponse(state, liveEmail, linked, event, surface);
     } catch {
       onLiveAccount(null);
       return failure('orcaUnavailable');
@@ -219,15 +293,17 @@ function createAgySwitcher({
 
   run.readLiveAccount = () => {
     if (platform !== 'win32' || busy) return;
-    if (!isInstalled()) {
+    if (!isInstalled() && !runLocal) {
       onLiveAccount(null);
       return;
     }
     return backgroundRead ||= (async () => {
       // A failed poll says nothing about selection. Clearing it picks the lowest quota.
       try {
-        const orca = await readOrca(false);
-        if (orca) publishLiveEmail(orca.activeEmail);
+        const orca = isInstalled() ? await readOrca(false) : null;
+        const local = await localRequest('status');
+        if (local?.ok && local.liveEmail) publishLiveEmail(local.liveEmail);
+        else if (orca) publishLiveEmail(orca.activeEmail);
       } catch {
         onLiveAccount(null);
       }
@@ -236,4 +312,41 @@ function createAgySwitcher({
   return run;
 }
 
-module.exports = { createAgySwitcher };
+const MAX_REQUEST_BYTES = 128 * 1024;
+const MAX_REPLY_BYTES = 192 * 1024;
+
+function runAgySwitcherHelper(executable, request) {
+  const payload = JSON.stringify(request);
+  if (Buffer.byteLength(payload) >= MAX_REQUEST_BYTES) throw new Error('AGY helper request exceeds limit');
+  return new Promise((resolve, reject) => {
+    const { APPDATA, LOCALAPPDATA, SystemRoot, WINDIR } = process.env;
+    const child = spawn(executable, [], {
+      cwd: path.dirname(executable), env: { APPDATA, LOCALAPPDATA, SystemRoot, WINDIR },
+      windowsHide: true, stdio: ['pipe', 'pipe', 'ignore']
+    });
+    const chunks = [];
+    let length = 0;
+    let stdinFailed = false;
+    child.stdout.on('data', chunk => {
+      length += chunk.length;
+      if (length <= MAX_REPLY_BYTES) chunks.push(chunk);
+    });
+    child.stdin.on('error', () => { stdinFailed = true; });
+    child.on('error', () => reject(new Error('AGY helper unavailable')));
+    child.on('close', code => {
+      // Wait for the native transaction to complete even if the reply overflows.
+      if (code !== 0 || stdinFailed || length > MAX_REPLY_BYTES) {
+        reject(new Error('AGY helper did not complete'));
+        return;
+      }
+      try {
+        resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
+      } catch {
+        reject(new Error('Invalid AGY helper reply'));
+      }
+    });
+    child.stdin.end(payload, 'utf8');
+  });
+}
+
+module.exports = { createAgySwitcher, runAgySwitcherHelper };

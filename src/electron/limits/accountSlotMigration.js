@@ -4,7 +4,7 @@ const { randomUUID } = require('node:crypto');
 const { hashKey } = require('../../shared/hashKey');
 const { normalizeLimitProvider } = require('../../shared/limits/core');
 const { LIMIT_PROVIDER_REGISTRY } = require('../../shared/limits/registry');
-const { accountSlotKey, defaultIdentityKey, defaultAccountValues, accountValuesFingerprint, normalizeAccountSlots } = require('../../shared/limits/accountSlots');
+const { accountSlotKey, accountSlotLimit, defaultIdentityKey, defaultAccountValues, accountValuesFingerprint, normalizeAccountSlots } = require('../../shared/limits/accountSlots');
 
 const ACCOUNT_SLOT_MIGRATION_VERSION = 1;
 
@@ -283,7 +283,7 @@ function migrateOwnerSlots(store, stored, settings, entry, document, mark, now) 
     }
   }
   const additions = imports.filter(item => !slots.some(slot => slot.id === item.id));
-  const next = normalizeAccountSlots(entry, [...slots, ...additions.slice(0, 21 - slots.length)]);
+  const next = normalizeAccountSlots(entry, [...slots, ...additions.slice(0, accountSlotLimit(provider) - slots.length)]);
   const imported = imports.filter(item => next.some(slot => slot.id === item.id));
   for (const item of imported) {
     const existing = next.find(slot => slot.id === item.id);

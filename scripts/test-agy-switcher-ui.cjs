@@ -39,6 +39,13 @@ const commands = [];
 
 function runAgySwitcher(_event, command, input) {
   commands.push({ command, input });
+  if (orcaMode === 'local') {
+    const accounts = fakeAccounts.slice(0, 2).map(row => ({
+      ...row, source: 'local', id: row.id.replace('orca-', 'local-')
+    }));
+    if (command === 'switch') activeId = input.id;
+    return { ok: true, accounts, saved: accounts, liveEmail: accounts.find(row => row.id === activeId)?.email };
+  }
   if (orcaMode === 'notInstalled') return { ok: false, code: 'orcaNotInstalled' };
   if (orcaMode === 'stopped') return { ok: false, code: 'orcaUnavailable' };
   const status = () => {
@@ -159,13 +166,25 @@ async function smoke() {
   await waitFor(find('#agySwitcherPanel') + '.textContent.includes("Orca is not running")', 'Orca unavailable message');
   assert.equal(await js('document.querySelectorAll("#agySwitcherPanel [data-agy-action=switch]").length'), 0);
 
+  orcaMode = 'local';
+  activeId = fakeAccounts[0].id.replace('orca-', 'local-');
+  await click(button('refresh'));
+  const target = fakeAccounts[1].id.replace('orca-', 'local-');
+  await waitFor(available(switchFor(target)), 'offline switch available');
+  await js(find('#agySwitcherPanel') + '.scrollIntoView()');
+  await pause(200);
+  assert.equal(await js('Array.from(document.querySelectorAll("#agySwitcherPanel .agy-session-row")).every(row => row.scrollWidth <= row.clientWidth + 1)'), true, 'local session rows fit');
+  await click(switchFor(target));
+  await waitFor('!' + find(switchFor(target)), 'local account active');
+  assert.equal(activeId, target);
+
   orcaMode = 'notInstalled';
   await click(button('refresh'));
   await waitFor(find('#agySwitcherPanel') + '.hidden === true', 'AGY panel hidden when Orca not installed');
 
   assert.deepEqual(errors, [], 'unexpected renderer console errors');
   win.destroy();
-  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, direct switch without dialog, Orca unavailable, Orca not installed)');
+  console.log('PASS AGY Orca UI smoke test (9 accounts, no clipped rows, direct Orca and local switches, Orca unavailable, Orca not installed)');
 }
 
 const deadline = setTimeout(() => {

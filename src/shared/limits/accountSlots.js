@@ -31,6 +31,11 @@ function normalizeAmbientAccounts(entry, input) {
 }
 /** @param {{id: string}} declaration */
 function accountSlotKey(declaration) { return `${declaration.id}AccountSlots`; }
+/** @param {string} provider */
+function accountSlotLimit(provider) {
+  // Match the Windows AGY session capacity (STORE_MAX_ACCOUNTS).
+  return provider === 'antigravity' ? 32 : 21;
+}
 /** @param {import('./accounts').AccountDeclaration} declaration @param {unknown} input @returns {AccountSlot[]} */
 function normalizeAccountSlots(declaration, input) {
   if (!Array.isArray(input)) return [];
@@ -40,7 +45,7 @@ function normalizeAccountSlots(declaration, input) {
   for (const record of input) {
     if (!record || typeof record.id !== 'string' || !/^[A-Za-z0-9_-]{1,64}$/.test(record.id) || seen.has(record.id)) continue;
     seen.add(record.id);
-    if (!record.values || out.length >= 21) continue;
+    if (!record.values || out.length >= accountSlotLimit(declaration.id)) continue;
     const values = Object.fromEntries(keys.filter((key) => typeof record.values?.[key] === 'string').map((key) => [key, record.values[key]]));
     const identity = normalizeLimitProvider({ provider: declaration.id, accountName: record.accountName });
     out.push({
@@ -121,4 +126,4 @@ function configuredMultiAccountProviders(entries, options, env, deps = {}) {
     + discoveredCount(entry)
     + (hasAccountCredential(entry, defaultAccountValues(entry, options, env)) ? 1 : 0) > 1).map(entry => entry.id);
 }
-module.exports = { orderAccountRows, normalizeAmbientAccounts, accountCredentialKey, hasAccountCredential, defaultIdentityKey, defaultAccountValues, accountValuesFingerprint, configuredMultiAccountProviders, accountSlotKey, accountSlotField, normalizeAccountSlots };
+module.exports = { orderAccountRows, normalizeAmbientAccounts, accountCredentialKey, hasAccountCredential, defaultIdentityKey, defaultAccountValues, accountValuesFingerprint, configuredMultiAccountProviders, accountSlotKey, accountSlotLimit, accountSlotField, normalizeAccountSlots };
