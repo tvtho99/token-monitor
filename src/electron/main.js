@@ -686,7 +686,7 @@ function cancelAntigravityManagedAccountLogin(...args) { return antigravityAccou
 function removeAntigravityManagedAccount(...args) { return antigravityAccountService().removeAntigravityManagedAccount(...args); }
 function setAntigravityManagedAccountEnabled(...args) { return antigravityAccountService().setAntigravityManagedAccountEnabled(...args); }
 
-const { createAgySwitcher } = require('./providers/antigravity/agySwitcher');
+const { createAgySwitcher, runAgySwitcherHelper } = require('./providers/antigravity/agySwitcher');
 const { createOrcaActiveAccountsOwner, createMatchedOrcaKeysPublisher } = require('./providers/orcaActiveAccounts');
 const { syncCodexSelectionToOrca, switchOrcaOnlyCodexAccount } = require('./providers/codex/orcaSync');
 const { readOrcaAccountSnapshot, clearOrcaSnapshotCache, findOrcaCliBinary } = require('../shared/orcaAccounts');
@@ -736,6 +736,13 @@ let orcaActivePollTimer = null;
 let activeAgyAccount = null;
 let agyDockPollTimer = null;
 const runAgySwitcher = createAgySwitcher({
+  queueLimitInvalidation,
+  runLocal(request) {
+    const root = app.isPackaged ? process.resourcesPath : path.join(__dirname, '..', '..', 'build');
+    return runAgySwitcherHelper(path.join(root, 'windows-agy', 'TokenMonitor.AgySwitcher.exe'), {
+      ...request, storePath: path.join(app.getPath('userData'), 'agy-unified-accounts.json')
+    });
+  },
   async readOrcaAccounts({ bypassCache } = {}) {
     const snapshot = await readOrcaAccountSnapshot({ orcaSnapshotBypassCache: Boolean(bypassCache) });
     return snapshot?.antigravity ?? null;
@@ -8905,7 +8912,7 @@ app.whenReady().then(() => {
     ipcMain.handle('edgeDock:agySwitchStatus', event => runAgySwitcher(event, 'status', {}, 'dock'));
     ipcMain.handle('edgeDock:switchAgyAccount', async (event, id) => {
       const result = await runAgySwitcher(event, 'switch', { id }, 'dock');
-      if (result.ok || ['metadataAfterSwitch', 'switchFailed'].includes(result.code)) sendAntigravityAccountsPush();
+      if (result.ok || ['metadataAfterSwitch', 'recoveryFailed'].includes(result.code)) sendAntigravityAccountsPush();
       return result;
     });
   }

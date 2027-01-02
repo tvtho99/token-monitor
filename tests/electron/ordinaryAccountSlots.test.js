@@ -53,6 +53,22 @@ test('bounded MiniMax import retains readable overflow and disabled entries supp
   assert.equal(accounts.length, 22); assert(!accounts.some(account => account.apiKey === 'env-private'));
   assert.equal(store.readDocument().migrations.accountSlots.minimax, undefined);
 });
+test('Antigravity migrates and retains up to 32 linked accounts without dropping earlier slots', async t => {
+  const store = fixture(t);
+  const accounts = Array.from({ length: 33 }, (_, i) => ({
+    id: 'agy' + i, accountEmail: 'agy' + i + '@example.test', accountKey: 'key' + i, enabled: true
+  }));
+  const settings = migrateAccountSlots(store, { antigravityManagedAccounts: accounts.slice(0, 23) }, () => 1000, {});
+  assert.equal(settings.antigravityAccountSlots.length, 23);
+  const service = createAccountSlotService({
+    getSettings: () => settings, env: {}, write: patch => Object.assign(settings, patch)
+  });
+  const persistence = createOwnerSlotPersistence('antigravity', () => settings, () => service);
+  await persistence.commit(accounts.slice(0, 32), []);
+  await assert.rejects(persistence.commit(accounts, []), /slotLimit/);
+  assert.deepEqual(persistence.accounts().map(a => a.id), accounts.slice(0, 32).map(a => a.id));
+});
+
 test('shared owner transactions preserve complete credentials and reject removed renewal/write failure', async () => {
   let settings = { antigravityAccountSlots: [{ id: 'one', enabled: true, values: {}, accountKey: 'key', owner: { metadata: { id: 'one', enabled: true, accountKey: 'key' }, credential: { accessToken: 'private', project: { id: 'p' } } } }] };
   let failing = false;

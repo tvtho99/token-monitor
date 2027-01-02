@@ -414,6 +414,28 @@ test('a quota row refresh during a cooldown or a failed probe reports why nothin
   assert.deepEqual(limitRefreshOutcome(false), { ok: false, reason: 'unavailable' });
 });
 
+test('one unavailable Antigravity account cannot delay healthy accounts past the interval', async t => {
+  const clock = fakeClock(10_000);
+  let retryAfter = 0;
+  const runtime = createLimitsRuntime({ limitProviders: ['antigravity'], limitsRefreshMs: 60_000 }, runtimeDeps({
+    now: clock.now, setTimeout: clock.setTimeout, clearTimeout: clock.clearTimeout,
+    random: () => 0, retryBaseMs: 300_000,
+    probeProvider: async (provider, config, context) => {
+      if (retryAfter) context.onRetryAfter(retryAfter);
+      return [
+        providerRow(provider, 'healthy', 'A'),
+        providerRow(provider, 'offline', 'B', { status: 'unavailable', windows: [] })
+      ];
+    }
+  }));
+  t.after(() => runtime.stop());
+  await runtime.refresh({ provider: 'antigravity' }, 'interval');
+  assert.ok(clock.delays()[0] <= 60_000);
+  retryAfter = 180_000;
+  await runtime.refresh({ provider: 'antigravity' }, 'system-account-switch');
+  assert.deepEqual(clock.delays(), [180_000]);
+});
+
 test('Retry-After defers the provider retry and manual refresh does not bypass it', async () => {
   const clock = fakeClock(10_000);
   const calls = [];

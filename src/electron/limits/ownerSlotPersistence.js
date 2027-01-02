@@ -5,6 +5,7 @@ const { normalizeManagedAccounts: normalizeAntigravity } = require('../../shared
 const { normalizeClaudeManagedAccounts } = require('../../shared/providers/claude/webAccounts');
 const { normalizeManagedAccounts: normalizeWorkbuddy } = require('../../shared/providers/workbuddy/oauth');
 const { ownerSlotAccounts } = require('../../shared/limits/ownerAccountSlots');
+const { accountSlotLimit } = require('../../shared/limits/accountSlots');
 
 /** @param {string} provider @param {() => any} getSettings @param {() => any} service @param {(id: string) => any} [legacyRead] */
 function createOwnerSlotPersistence(provider, getSettings, service, legacyRead = () => null) {
@@ -36,7 +37,7 @@ function createOwnerSlotPersistence(provider, getSettings, service, legacyRead =
       const legacyIds = new Set(legacy.filter((/** @type {any} */ account) => !current.some(slot => slot.id === account.id)).map((/** @type {any} */ account) => account.id));
       const saved = next.filter(account => !legacyIds.has(account.id) && !removed.has(account.id));
       const retained = current.filter(slot => !removed.has(slot.id) && !saved.some(account => account.id === slot.id));
-      if (saved.length + retained.length > 21) throw new Error('slotLimit');
+      if (saved.length + retained.length > accountSlotLimit(provider)) throw new Error('slotLimit');
       const updated = saved.map(account => {
         const previous = current.find(slot => slot.id === account.id);
         const update = writes.find(write => write.id === account.id);
